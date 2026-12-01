@@ -62,7 +62,10 @@ export class RuntimeFailure extends Error {
   }
 }
 
-/** The frozen request prefix of one Agent Session: the system prompt and tool list as JSON, and the model that froze them. */
+/**
+ * The request prefix stored on one Agent Session's first Turn: the system prompt and tool list as JSON, and the model
+ * that froze them. `anthropic-api` resends it on every Turn; `openai-compatible` keeps it for audit only.
+ */
 export type AgentHistorySession = { systemJson: string; toolsJson: string; model: string };
 
 export type AgentHistoryRole = "user" | "assistant" | "system";

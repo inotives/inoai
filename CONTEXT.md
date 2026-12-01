@@ -1,6 +1,6 @@
 # inoai
 
-inoai connects a personal chat conversation to a coding-agent runtime (a locally signed-in CLI or the Anthropic API), with durable local history, memory, and bounded background work.
+inoai connects a personal chat conversation to a coding-agent runtime (a locally signed-in CLI, the Anthropic API, or an OpenAI-compatible API), with durable local history, memory, and bounded background work.
 
 ## Language
 
@@ -17,7 +17,7 @@ An authorized person identified by a Chat Transport and workspace. V1 seeds only
 _Avoid_: Account, author
 
 **Agent Runtime**:
-The system that performs agent turns for inoai: a local CLI (Codex, Claude CLI, or OpenCode) or the Anthropic Messages API (`anthropic-api`).
+The system that performs agent turns for inoai: a local CLI (Codex, Claude CLI, or OpenCode), the Anthropic Messages API (`anthropic-api`), or an OpenAI-compatible chat completions endpoint (`openai-compatible`).
 _Avoid_: Model, bot
 
 **Agent Instance**:
@@ -33,12 +33,24 @@ The Agent Runtime's persisted context for one Conversation or Task.
 _Avoid_: Conversation, thread
 
 **Agent History**:
-The exact API content blocks of one `anthropic-api` Agent Session, stored append-only in `agent_history` and replayed on every Turn. The CLI runtimes keep their own session files instead. `/inoai reset` starts a new Agent Session; old Agent History stays and is never resent (ADR 0030).
+The stored messages of one `anthropic-api` or `openai-compatible` Agent Session, kept append-only in `agent_history` and replayed on every Turn. For `anthropic-api` they are the exact API content blocks (ADR 0030). For `openai-compatible` they include Local Tool arguments verbatim and masked Local Tool results (ADR 0033). The CLI runtimes keep their own session files instead. `/inoai reset` starts a new Agent Session; old Agent History stays and is never resent (ADR 0030).
 _Avoid_: Archive, transcript
 
 **Frozen Prompt**:
-The system prompt (`agent.md` plus the enabled-skill index) and tool list stored in `agent_history_sessions` on an `anthropic-api` Agent Session's first Turn. Every later Turn resends it unchanged. A later instruction change is sent as a mid-conversation system message (ADR 0030).
+The system prompt (`agent.md` plus the enabled-skill index) and tool list stored in `agent_history_sessions` on an `anthropic-api` Agent Session's first Turn. Every later Turn resends it unchanged. A later instruction change is sent as a mid-conversation system message (ADR 0030). An `openai-compatible` Agent Session stores its first system prompt and tool list for audit only; every request uses the current instructions instead (ADR 0033).
 _Avoid_: Profile, cached prompt
+
+**Local Tool**:
+A file or shell tool that inoai itself runs on the owner's machine for the `openai-compatible` Agent Runtime: `read_file`, `list_dir`, `search_files`, `write_file`, `edit_file`, or `run_shell`. Reads inside the project folder run without asking. In a chat Turn, a write, edit, or shell command runs only after the owner approves its Tool Approval card (ADR 0033). The tools of a CLI runtime and Anthropic-hosted web tools are not Local Tools.
+_Avoid_: function, skill script, Connection
+
+**Tool Policy**:
+The Local Tool rules for one Turn: `chat` (reads run; changes need a Tool Approval), `task` (reads run; writes and edits only inside the Task Run's result folder; no shell), or `read-only` (reads only). A missing Tool Policy means `read-only` (ADR 0033).
+_Avoid_: permission mode, sandbox
+
+**Tool Approval**:
+An owner-only Discord card for one Local Tool write, edit, or shell command. It shows the exact change or command, runs it at most once on **Approve**, and expires after 15 minutes. SQLite stores only a fixed summary and the outcome (ADR 0033).
+_Avoid_: permission prompt, Codex command approval
 
 **Turn**:
 One persisted user instruction and the Agent Runtime response it produces.

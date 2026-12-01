@@ -17,6 +17,7 @@ see [README.md](README.md). For the architecture and folder layout, see
   - [Claude](#claude)
   - [OpenCode](#opencode)
   - [Anthropic API](#anthropic-api)
+  - [OpenAI-compatible API](#openai-compatible-api)
 - [Common Commands](#common-commands)
 - [Roles](#roles)
   - [Role files](#role-files)
@@ -58,7 +59,7 @@ see [README.md](README.md). For the architecture and folder layout, see
 Node.js 22.23.4+, 24.22.1+, or 26.12.1+ for source builds (not needed for the standalone CLI)
 macOS (V1 release target)
 A Discord bot per concurrently running Agent Instance
-One agent runtime per runtime home: a signed-in codex, claude, or opencode CLI, or an Anthropic Console API key (anthropic-api)
+One agent runtime per runtime home: a signed-in codex, claude, or opencode CLI, an Anthropic Console API key (anthropic-api), or an OpenAI-compatible endpoint and key (openai-compatible)
 ```
 
 ## Standalone macOS CLI
@@ -67,7 +68,8 @@ The standalone executable targets Apple Silicon Macs. It includes the inoai
 runtime, web UI and skills installer; it does not need Node, npm, or a source
 checkout at runtime. Install and sign in to the provider CLI you want to use
 (Codex, Claude, or OpenCode) before setup, or have an Anthropic Console API
-key ready for the `anthropic-api` provider. Create a Discord bot and obtain its
+key ready for the `anthropic-api` provider, or an OpenAI-compatible endpoint,
+key, and model ID ready for the `openai-compatible` provider. Create a Discord bot and obtain its
 token, server ID, owner user ID and status channel ID. Use a different bot
 for each concurrently running agent.
 
@@ -103,7 +105,10 @@ Setup asks for a new agent data folder and a separate existing working folder.
 It checks that the chosen provider executable exists, but does not check its
 login state. For `anthropic-api` there is no executable to check: setup asks
 for the API key instead, hidden as you type, writes it only to the agent's
-`.env`, and sets `ANTHROPIC_API_MODEL=claude-opus-5-5`. Setup does not check
+`.env`, and sets `ANTHROPIC_API_MODEL=claude-opus-5-5`. For `openai-compatible`
+setup asks for the base URL (Enter for the NVIDIA NIM default), the key (hidden;
+Enter is allowed only for a loopback URL), the model ID, and the max tokens
+(Enter for 16384). It writes them only to the agent's `.env`. Setup does not check
 the key; the first start does. The bot token is hidden as you type and stored in the agent's
 private `.env` file. Edit `agent.md` in the agent folder to customize the
 starter profile. Setup never overwrites an existing agent folder.
@@ -172,7 +177,7 @@ npm start
 
 Set `DISCORD_STATUS_CHANNEL_ID` to the channel for the startup online notice; it never starts conversations. The older `DISCORD_ALLOWED_CHANNEL_ID` key is no longer accepted; update existing local runtime-home `.env` files before starting this version. The bot needs access to the status channel and to every channel where you start conversations, including permission to create threads.
 
-`npm run validate` is offline. It checks the required settings, `CHAT_PROVIDER=discord`, `AGENT_PROVIDER` (`codex`, `claude`, `opencode`, or `anthropic-api`), a well-formed optional `CLAUDE_MODEL`, a well-formed optional `CLAUDE_ALLOWED_TOOLS` (Claude homes only), an optional `CLAUDE_PROMPT_CACHE_TTL` that is `1h` or blank (Claude homes only), a digits-only optional `DISCORD_TASK_CHANNEL_ID`, a local `HH:MM` `MEMORY_REVIEW_TIME`, and a positive `MEMORY_REVIEW_MAX_CHARS`. For `anthropic-api` homes it also requires `ANTHROPIC_API_KEY` and checks that `ANTHROPIC_API_EFFORT` is `low`, `medium`, `high`, `xhigh`, `max`, or blank. On other homes, a non-blank `ANTHROPIC_API_KEY`, `ANTHROPIC_API_MODEL`, or `ANTHROPIC_API_EFFORT` prints a warning and validation still passes ([Anthropic API](#anthropic-api)). It does not contact Discord, any agent CLI, or the Anthropic API.
+`npm run validate` is offline. It checks the required settings, `CHAT_PROVIDER=discord`, `AGENT_PROVIDER` (`codex`, `claude`, `opencode`, `anthropic-api`, or `openai-compatible`), a well-formed optional `CLAUDE_MODEL`, a well-formed optional `CLAUDE_ALLOWED_TOOLS` (Claude homes only), an optional `CLAUDE_PROMPT_CACHE_TTL` that is `1h` or blank (Claude homes only), a digits-only optional `DISCORD_TASK_CHANNEL_ID`, a local `HH:MM` `MEMORY_REVIEW_TIME`, and a positive `MEMORY_REVIEW_MAX_CHARS`. For `anthropic-api` homes it also requires `ANTHROPIC_API_KEY` and checks that `ANTHROPIC_API_EFFORT` is `low`, `medium`, `high`, `xhigh`, `max`, or blank. On other homes, a non-blank `ANTHROPIC_API_KEY`, `ANTHROPIC_API_MODEL`, or `ANTHROPIC_API_EFFORT` prints a warning and validation still passes ([Anthropic API](#anthropic-api)). For `openai-compatible` homes it checks that `OPENAI_COMPATIBLE_BASE_URL` is blank or a valid `https:` URL, or an `http:` URL on loopback; requires `OPENAI_COMPATIBLE_MODEL`; requires `OPENAI_COMPATIBLE_API_KEY` unless the base URL is loopback; and checks that `OPENAI_COMPATIBLE_REASONING_EFFORT` is `low`, `medium`, `high`, or blank and `OPENAI_COMPATIBLE_MAX_TOKENS` is a positive integer or blank. On other homes, a non-blank `OPENAI_COMPATIBLE_*` setting prints a warning and validation still passes ([OpenAI-compatible API](#openai-compatible-api)). It does not contact Discord, any agent CLI, the Anthropic API, or an OpenAI-compatible endpoint.
 
 ### Agent profile
 
@@ -402,6 +407,149 @@ The refusal and `max_tokens` replies write no history, so the thread continues a
 
 **`.env` exposure on Claude homes.** A Claude home runs the CLI in `PROJECT_DIRECTORY`, or, when that is unset, in the folder that holds the runtime home. When the runtime home is inside the working folder, the Claude CLI's read tools may be able to read its `.env`, including any key in it. This is an existing risk, not added by `anthropic-api`. Keep API keys out of Claude homes, and set `PROJECT_DIRECTORY` to a folder that does not contain the runtime home.
 
+### OpenAI-compatible API
+
+The `openai-compatible` provider runs inoai's own agent loop against any OpenAI-compatible `/chat/completions` endpoint ([ADR 0033](docs/adr/0033-openai-compatible-runtime.md)). NVIDIA NIM is the default. It needs no agent CLI and no SDK. The model can read the project folder. A write, edit, or shell command runs only after you click **Approve** on a Discord card. It is a separate provider: the Codex and Claude CLI runtimes never use an API key, and the Claude credential guard still refuses one.
+
+The headless CLIs stay the default. `openai-compatible` is off unless you turn it on for a runtime home: set `AGENT_PROVIDER=openai-compatible` and the settings below in that home's `.env`, or choose `openai-compatible` in `inoai setup`. Other homes are not affected.
+
+**NVIDIA NIM setup.** Create an API key in your NVIDIA account at `build.nvidia.com`, and pick a model ID from its catalog, for example `moonshotai/kimi-k3.1-pro`. Then:
+
+```bash
+npm run validate -- --connect-dir .inoai-connect-nim
+cp .env.sample .inoai-connect-nim/.env
+# Edit .inoai-connect-nim/.env: set AGENT_PROVIDER=openai-compatible,
+# OPENAI_COMPATIBLE_API_KEY, OPENAI_COMPATIBLE_MODEL, and your local Discord values.
+# Leave OPENAI_COMPATIBLE_BASE_URL blank for NIM.
+npm run validate -- --connect-dir .inoai-connect-nim
+npm start -- --connect-dir .inoai-connect-nim
+```
+
+For another endpoint, such as a local server, set `OPENAI_COMPATIBLE_BASE_URL` to its base URL, for example `http://127.0.0.1:8000/v1`. inoai appends `/chat/completions` and `/models` to it.
+
+`inoai setup` also offers `openai-compatible` ([Standalone macOS CLI](#standalone-macos-cli)).
+
+**Settings.** inoai reads them only from the runtime home's `.env`, never from your shell:
+
+| Setting | Required | Default | Rule |
+| --- | --- | --- | --- |
+| `OPENAI_COMPATIBLE_BASE_URL` | No | `https://integrate.api.nvidia.com/v1` | An `https:` URL, or an `http:` URL on `127.0.0.1`, `localhost`, or `[::1]`. No credentials, query string, or fragment. |
+| `OPENAI_COMPATIBLE_API_KEY` | Yes, unless the base URL is loopback | none | Sent as `Authorization: Bearer <key>`. Keep it only in that `.env`. |
+| `OPENAI_COMPATIBLE_MODEL` | Yes | none | Any model ID that the endpoint lists in `GET /models`. |
+| `OPENAI_COMPATIBLE_REASONING_EFFORT` | No | not sent | `low`, `medium`, or `high`. Sent as `reasoning_effort`. |
+| `OPENAI_COMPATIBLE_MAX_TOKENS` | No | `16384` | A positive integer. Sent as `max_tokens`. |
+
+- The effective base URL is the URL-parser-normalized form, without a trailing `/`. For example, `http://127.1:8000/v1` becomes `http://127.0.0.1:8000/v1` and counts as loopback.
+- inoai's own configuration handling never writes the key to SQLite, logs, Discord, UI data, or the shell environment, and no inoai error message quotes it. Tool output is different; see **Secrets in SQLite** below.
+- inoai never follows a redirect, so the key is sent only to the configured host.
+
+**Startup.** Before Discord connects, inoai sends `GET <base URL>/models` with a 30-second timeout. No tokens are spent. Startup stops with one of these fixed messages:
+
+- `OpenAI-compatible model check failed: OPENAI_COMPATIBLE_API_KEY was rejected` (401 or 403);
+- `OpenAI-compatible model check failed: the endpoint does not list OPENAI_COMPATIBLE_MODEL`;
+- `OpenAI-compatible model check failed: the endpoint could not be reached at OPENAI_COMPATIBLE_BASE_URL` (a network error, a redirect, or any other status).
+
+This provider needs the SQLite store. With the PostgreSQL store, startup fails with `The openai-compatible provider needs the SQLite agent history store`.
+
+The home runs different threads in parallel without a concurrency probe. Turns in one thread stay FIFO. After an uncertain or timed-out Turn, the home falls back to one global FIFO queue, as for the other providers.
+
+**Tools.** The model gets six tools. The working folder is `PROJECT_DIRECTORY`, or, when that is unset, the folder that holds the runtime home.
+
+| Tool | What it does | Chat Turn | Task Run |
+| --- | --- | --- | --- |
+| `read_file` | Reads a text file. At most 2,000 lines and 64 KB per call; `offset` and `limit` select lines. Files over 8 MB are refused. | Runs | Runs |
+| `list_dir` | Lists a folder. Folders end with `/`, symbolic links with `@`. At most 500 entries. | Runs | Runs |
+| `search_files` | Finds text or a JavaScript regular expression, optionally under a path and a glob. At most 200 matches; each shown line is cut at 500 characters. Skips binary files and files over 1 MB. | Runs | Runs |
+| `write_file` | Creates or replaces a whole file. Creates missing parent folders. | Card | Result folder only |
+| `edit_file` | Replaces one exact text match. `old_string` must match exactly once. | Card | Result folder only |
+| `run_shell` | Runs one command with `/bin/sh -c` in the working folder. | Card | Refused |
+
+- **Folder rule.** Every path must resolve, after symlinks, inside the working folder. Anything else is refused.
+- **Protected paths.** The file tools refuse, also for reads: any `.inoai-connect*` or `.robin-*` folder, the current runtime home, any file named `.env` or `.env.*`, and anything under `.git`. `list_dir` and `search_files` skip them. So the file tools cannot read skill files, Task results of earlier runs, or any `.env`. An approved shell command can; see **Shell**.
+- **Masking.** Before a tool result reaches the model, inoai replaces value-shaped secrets with `[redacted]`: `Bearer` tokens, `sk-…` and `gh[opurs]_…` keys, JWT-shaped tokens, and private key blocks. Other secrets, such as `password = hunter2` or a NIM `nvapi-…` key, are not masked.
+- **Refusals.** A refused call returns a short fixed text to the model, such as `Refused: path is protected.` The model can then try another way.
+
+**Shell.** `run_shell` gets only `PATH`, `HOME`, `LANG`, `TMPDIR`, and `TERM=dumb` in its environment, and no stdin. It times out after 120 seconds; inoai then stops its whole process group. Output is capped at 32 KB. A command that mentions `.env`, `.inoai-connect`, `.robin-`, `.git/`, or the runtime home's path is refused with no card. This rule is a guard against obvious mistakes, not a sandbox: a command such as `cat ../.inoai*/.e*` passes it.
+
+**The shell is not sandboxed.** An approved command runs with your full user permissions. It can read, change, or send anything you can, also outside the project folder. Approve only a command you would run yourself. A background process that the command starts, such as `server &`, keeps running after the command returns, even after inoai stops.
+
+**Approval cards.** In a chat Turn, each write, edit, and shell command posts an owner-only card in the thread:
+
+- A shell card shows the exact command and working folder, plus "Runs with your full user permissions; not sandboxed. Background processes keep running after it returns."
+- A write card shows the path and a full unified diff. For a new file, every line shows as added. An edit card shows the path and the replacement diff.
+- **Approve** runs that exact action once. **Reject** declines it. The card expires after 15 minutes.
+- Before a write runs, inoai checks that the file did not change after the preview. If it did, the write is refused with `Refused: the file changed after the preview.`
+- A preview is refused with no card when the card would be over 1,900 characters, holds a control character or three backticks in a row, or contains a value-shaped secret or a command credential. The model is told to make smaller edits or a simpler command.
+- One card is open at a time per Turn. After a Reject, an expiry, or a failed approval, the other write, edit, and shell calls of the same model response are refused with no card. Reads still run.
+- When a Turn with a refused, rejected, or expired action still answers, inoai posts one note after the answer: `Some tool actions were not run (refused, rejected, or expired). The answer was written without them.`
+- SQLite stores only the fixed summary `Local tool approval (preview shown only in Discord)` and the outcome.
+- `/inoai cancel` or `/inoai reset` closes an open card. A later click answers "This approval request is no longer available."
+- When inoai stops, an open card stays open. The next start marks it failed and edits it to `A saved approval could not be resumed after restart. This card cannot approve anything. Please make a fresh request.`
+- During shutdown, a chat Turn whose approval was refused may make one more model request before it is cancelled.
+
+**Waits while a card is open.** A card holds its own thread only. Two things still wait:
+
+- A due Task waits until the open card resolves before it runs.
+- A live maintenance command, such as `allowlist:add`, `memory add`, `memory list`, or `role equip`, fails with `Maintenance database unavailable: runtime startup recovery is required` while a chat Turn, a Task Run, or a Memory Review is processing, or a card is open. Run it again after that work ends.
+
+The 30-minute Turn limit bounds both waits.
+
+**Task Runs.** A Task Run can read the project folder and its own result folder (`results/<task-id>/<run-id>/`). It can write and edit files only inside that result folder, with no card. A symlink there and `result.md` are refused, because inoai writes `result.md`. Shell commands and writes elsewhere are refused, and Task Runs post no denial note. A stop notice (below) becomes the run's `result.md`, and the run counts as completed.
+
+**Skills.** A selected skill adds its `SKILL.md` text to the prompt. Its scripts are not prepared or run. Skill folders are inside the protected runtime home, so the file tools cannot open a skill's bundled files.
+
+**Data flow and billing.** Prompts, conversation history, Memory sections, `SKILL.md` text, the contents of every file the model reads, search results, and shell output go to the configured endpoint. The endpoint's account is billed or rate-limited for every request. With NIM, that is your NVIDIA account. A Turn with tool rounds makes one request per round. inoai records input, cached, output, and reasoning tokens for each Turn, but no dollar cost.
+
+**History.** inoai stores each thread's history in the runtime home's SQLite file (`agent_history_sessions` and `agent_history`) and resends it on every Turn, so a thread continues after a restart. The UI does not show it.
+
+- Every request starts with the current `agent.md`, Equipped Role, and skill index, so an edit applies from the next request.
+- **Secrets in SQLite.** History stores tool arguments verbatim: approved commands, paths, and full write contents. It stores tool results as the model saw them, with only value-shaped secrets masked. Protect the SQLite file like the project folder. inoai's own configuration handling never stores the key. But NIM `nvapi-…` keys are not masked: when an approved command or a file read prints a key, the output is stored verbatim in `agent_history` and sent to the endpoint.
+- There is no compaction. A thread too long for the model fails with the notice below; use `/inoai reset` to start a new session. Old history stays in SQLite and is never resent.
+- If inoai stops after it stores a Turn's history but before it posts the answer, that answer stays in history although you never saw it.
+- `openDatabase` runs approval recovery. To inspect the SQLite file of a live or stopped home without changing it, open it read-only, for example `sqlite3 -readonly`.
+
+**Limits.**
+
+- At most 25 model requests per Turn, and at most 30 minutes per Turn, including card waits. A request with no stream data for 300 seconds times out; the timer pauses while a tool runs or a card waits.
+- A Turn that already ran a tool is never retried. An approved write or command may have run before a Turn fails or inoai stops. The change stays.
+- An approved write replaces the file with a new one. ACLs, extended attributes, and the file owner are not kept; the mode is kept. Read-only, setuid, and setgid files cannot be changed through `write_file` or `edit_file`. `write_file` and `edit_file` refuse existing files over 1 MB.
+- A regular expression is tested only on the first 4 KB of each line, so `$` matches at that cut. All files in one search share one 2-second time budget. A glob is limited to 256 characters.
+- Search runs on masked text, so it does not find a masked secret value. A masked private key block reads as `[redacted]` followed by blank lines. A JWT directly after `-` is not masked. A secret over 16 KB is masked only on its first 16 KB. NIM `nvapi-…` keys and other key shapes not listed under **Masking** are not masked.
+- Text input only: no images or attachments. No web tools, MCP tools, or `connections.json` (it prints the usual warning).
+- Tool quality differs by model. A server or model that rejects `tools`, `tool_choice`, `stream_options`, `reasoning_effort`, or `max_tokens` fails every Turn with the request-rejected notice.
+
+**Fixed notices.** These replies are fixed text and never quote an endpoint error:
+
+| Case | Notice |
+| --- | --- |
+| 25 requests reached | The turn used too many tool steps and stopped before a final answer. Ask again with a narrower request. |
+| 30 minutes reached | The turn reached its time limit and stopped before a final answer. Ask again with a narrower request. |
+| The reply hit `max_tokens` (`length`) | The reply was too long to finish. Ask for a shorter answer or split the request. |
+| The model declined (`content_filter`) | The model declined this request. You can rephrase it and try again. |
+| The key was rejected (401 or 403) | The OpenAI-compatible endpoint rejected the API key. Check OPENAI_COMPATIBLE_API_KEY in the runtime home's .env, restart inoai, then send a fresh request. |
+| Rate limit (429) | OpenAI-compatible API usage is unavailable. Check your account locally, then send a fresh request. |
+| The thread is too long for the model (`context_exhausted`) | This thread's OpenAI-compatible API conversation is too long for the model. Use /inoai reset to start a new session. If OPENAI_COMPATIBLE_MAX_TOKENS is larger than the model's context, lower it. |
+| Another 4xx before the reply starts | The endpoint rejected the request. Check OPENAI_COMPATIBLE_MODEL and the other OPENAI_COMPATIBLE_* settings. |
+
+When a stop notice follows one or more tool rounds, it ends with "Files or commands may already have changed." The thread then keeps what ran. Connection errors and server errors before the reply starts, with no tool run, are retried, as for the other providers.
+
+**Memory Review.** These homes review ([Daily Memory Review](#daily-memory-review)).
+
+**Settings on other homes.** A Codex, Claude, OpenCode, or `anthropic-api` home ignores the `OPENAI_COMPATIBLE_*` settings. `npm run validate` and startup print one warning per setting that is set, for example `Warning: OPENAI_COMPATIBLE_API_KEY is ignored because AGENT_PROVIDER is not openai-compatible`. The warning never shows the value, and the home starts normally. Remove the line to silence the warning.
+
+**Live check.** The owner runs this once against NIM, with approval. Use a disposable project folder as `PROJECT_DIRECTORY`, and a private test channel.
+
+1. Start a home with `OPENAI_COMPATIBLE_MODEL=moonshotai/kimi-k3.1-pro` and a NIM key. Expect startup to pass the model check.
+2. **Chat.** In a new thread, ask a short question. Expect an answer.
+3. **Read.** Ask "Read README.md and summarize it." Expect a summary with no card.
+4. **Multi-round.** Ask "List the files in the project folder, then read the largest Markdown file and quote its first heading." Expect an answer that used more than one tool round.
+5. **Approved edit.** Ask for a one-line change in a file. Expect a card with the path and diff. Click **Approve**. Expect the file to hold the change.
+6. **Rejected edit.** Ask for another change. Click **Reject**. Expect the file unchanged, an answer, and the denial note.
+7. **Shell.** Ask "Run `ls -la` in the project folder." Expect a card with the command, the working folder, and the not-sandboxed line. Click **Approve**. Expect an answer based on the output.
+8. **Role.** In the same thread, equip a role with `/inoai role equip id:<id>`, then ask a question. Expect an answer that follows the role.
+9. **Task Run.** Create a one-time Task, such as "Write notes.md with three facts about this project", and run it with `/inoai task run`. Expect `notes.md` and `result.md` in its result folder, and no card.
+10. **Records.** Open the SQLite file read-only. Expect `SELECT summary, state FROM approvals ORDER BY id;` to show only `Local tool approval (preview shown only in Discord)` with `approved` and `rejected` outcomes.
+
 ## Common Commands
 
 | Command | Purpose |
@@ -543,7 +691,7 @@ The list shows at most 200 rows. When more roles match, it shows "Showing the ne
 - A Task Run uses the role that is equipped when the run starts.
 - When a Session's role changed since its last Turn, the next prompt starts with `Role changed from <old-id|none> to <new-id|none>.`, before your message or the Task instruction. A new Session gets no note.
 - SQLite records a `role_applied` Event (`role=<id|none>`) for a Session when the runtime accepts a Turn with a role that differs from the last recorded one. A Session's first Turn records one, also `role=none` when no role is equipped.
-- Earlier role text may stay in the agent's context. Claude CLI replaces the role text each Turn, but Codex, OpenCode, and Anthropic API sessions keep earlier text in their history. The change note tells the model which role is current. For a clean context, run `/inoai reset`. A switch also invalidates the provider's prompt cache once.
+- Earlier role text may stay in the agent's context. Claude CLI and OpenAI-compatible API homes replace the role text each Turn, but Codex, OpenCode, and Anthropic API sessions keep earlier text in their history. The change note tells the model which role is current. For a clean context, run `/inoai reset`. A switch also invalidates the provider's prompt cache once.
 - If the equipped role file becomes missing or invalid, the Turn or Task Run fails before the runtime starts. inoai posts `Equipped role <id> is missing or invalid; fix roles/<id>.md or unequip it.` and records a `turn_failed` Event with `reason=role_invalid`. The role stays equipped. The failed message is not replayed; send it again after you fix the file or unequip the role. A recurring Task keeps its schedule and tries again at its next run.
 
 ### Role live check
@@ -656,7 +804,7 @@ It never prints `command`, `args`, `url`, `headers`, `env`, or `.env` values. Wi
 
 ### How connections apply
 
-- **Claude only.** On Codex, OpenCode, and `anthropic-api` homes, a `connections.json` only prints this warning at startup: `Warning: connections.json is ignored; connections are supported only on Claude homes in this version.` Those homes still start and run Turns, even with an invalid file.
+- **Claude only.** On Codex, OpenCode, `anthropic-api`, and `openai-compatible` homes, a `connections.json` only prints this warning at startup: `Warning: connections.json is ignored; connections are supported only on Claude homes in this version.` Those homes still start and run Turns, even with an invalid file.
 - **Next Turn.** Each chat Turn and Task Run reads the file when it starts. An edit applies from the next Turn, without a restart. A Turn in progress keeps its servers.
 - **Task Runs** use connections the same way chat Turns do. Memory Reviews never use them.
 - **Permissions.** Each `allow` entry becomes a Claude `--allowedTools` entry: `mcp__<name>__<tool>`, or `mcp__<name>` for `"all"`. They are added to `CLAUDE_ALLOWED_TOOLS`. Other tools of the server are denied, and the agent answers without them. Prefer a list of read-only tools to `"all"`.
@@ -712,7 +860,7 @@ The UI shows only names, types, allowed tools, and status. It never shows comman
   Put every secret in `.env` and use a `${NAME}` reference.
 - inoai does not check URLs or commands beyond the schema. You are responsible for trusting each server. A `stdio` server runs as you, with your file access. Tool results can contain prompt injection, especially from remote servers. Allow only the tools you need.
 - The status is the one Claude reported when the Turn started. A server that fails later in the Turn is not tracked.
-- No OAuth, no Codex, OpenCode, or `anthropic-api` support, and no management from Discord or the UI in this version.
+- No OAuth, no Codex, OpenCode, `anthropic-api`, or `openai-compatible` support, and no management from Discord or the UI in this version.
 
 ### Connections live check
 
@@ -1051,15 +1199,16 @@ acceptance. Record those limits and any environment-gated skips in the handoff.
 
 ## Runtime Behavior
 
-All four runtimes share the same queue, archive, and safety rules. The [Anthropic API](#anthropic-api) section lists where `anthropic-api` differs:
+All five runtimes share the same queue, archive, and safety rules. The [Anthropic API](#anthropic-api) and [OpenAI-compatible API](#openai-compatible-api) sections list where `anthropic-api` and `openai-compatible` differ:
 
-- Turns run FIFO per Agent Session. When a runtime proves cross-session concurrency at startup (Codex and Claude probes), different threads run in parallel; otherwise, and always for OpenCode, all Turns share one global FIFO queue. `anthropic-api` homes start in parallel mode without a probe.
+- Turns run FIFO per Agent Session. When a runtime proves cross-session concurrency at startup (Codex and Claude probes), different threads run in parallel; otherwise, and always for OpenCode, all Turns share one global FIFO queue. `anthropic-api` and `openai-compatible` homes start in parallel mode without a probe. On `openai-compatible` homes, an open approval card holds only its own thread; other threads continue.
 - Only Turns proven never to have started are retried (at most three attempts in total). An uncertain outcome is recorded and you are asked for a fresh request ([ADR 0002](docs/adr/0002-retry-only-proven-safe-runtime-turns.md)).
 - A supported Codex command request shows its complete command and working directory in an owner-only Discord card. **Approve** accepts that one live request; **Reject** declines it. The card expires after 15 minutes. Missing, unsafe, network-specific, or broader permission requests still fail closed with a fixed notice to use local Codex ([ADR 0003](docs/adr/0003-fail-closed-on-unsafe-approval-previews.md)). SQLite stores a fixed summary and outcome, not the command or working directory. Claude and OpenCode prompts still fail closed and record only a denial count ([ADR 0007](docs/adr/0007-claude-matches-codex-fail-closed-approvals.md)). When the Turn still answers, inoai posts a short note that the agent skipped some tool calls that need approval and answered without them; for Claude, the note points to `CLAUDE_ALLOWED_TOOLS`. When the Turn does not answer, inoai posts the fixed notice to use local Claude or OpenCode for the blocked action. Neither message names the tools. The `approval_unsupported` Event detail records `turn=completed` or `turn=failed` and the denial count.
+- On `openai-compatible` homes, every write, edit, and shell command in a chat Turn shows the exact change or command in an owner-only Discord card. **Approve** runs it once; **Reject** declines it. The card expires after 15 minutes. Unsafe or too-long previews fail closed with no card. SQLite stores only the fixed summary `Local tool approval (preview shown only in Discord)` and the outcome. Task Runs get no cards ([OpenAI-compatible API](#openai-compatible-api), [ADR 0033](docs/adr/0033-openai-compatible-runtime.md)).
 - Each CLI's own settings, MCP servers, skills, sandbox, and permission rules apply unchanged to Turns; Memory Reviews run without them. For Claude, the CLI denies any action your settings do not already allow. A Claude home can add its own MCP servers on top, for chat Turns and Task Runs only ([Connections](#connections)).
 - At startup, Codex and Claude run a concurrency probe; the Claude probe makes two short, tool-free `haiku` calls that count against your subscription usage. Startup logs which mode is active.
 - Sign-in and usage failures post the runtime's own fixed notice, for example to run `codex login` or `claude /login`.
-- `agent.md` is sent with every Turn, so edits apply from the next Turn, including in existing threads. On `anthropic-api` homes the edit arrives as a system message; see the Claude Sonnet 5 limitation in [Anthropic API](#anthropic-api).
+- `agent.md` is sent with every Turn, so edits apply from the next Turn, including in existing threads. On `anthropic-api` homes the edit arrives as a system message; see the Claude Sonnet 5 limitation in [Anthropic API](#anthropic-api). On `openai-compatible` homes every request starts with the current instructions.
 - A chat thread bound to a different provider is not resumed; its notice offers `/inoai reset` or a new thread. Task runs instead move their Task's session to the active provider (ADR 0028). A session the CLI can no longer find fails closed with a notice to run `/inoai reset`, and is never silently recreated.
 
 ## Daily Memory Review
@@ -1086,15 +1235,16 @@ A review that adds, updates, or deletes Memory, or stores proposals, posts a sum
 
 Runtime support:
 
-- **Claude** and **Anthropic API** homes review in V1.
+- **Claude**, **Anthropic API**, and **OpenAI-compatible API** homes review in V1.
 - **Claude**: each review is a throwaway, text-only `claude -p` run in a temporary folder with no tools, no MCP servers, no saved session, `--safe-mode`, and a fixed inoai system prompt, so your `CLAUDE.md`, skills, plugins, hooks, and Claude memory are not used. A run that still reports tools, MCP servers, or memory paths fails. Reviews count against your Claude subscription usage.
 - **Codex** review code is present but disabled. The 2026-10-03 probe against `codex-cli 0.159.3` saw 11 MCP startup notifications (6 `starting`, 5 `ready`) in the authenticated throwaway app-server session, so it did not prove MCP-free execution. No tool request or disposable-project file change occurred, but a correct-looking answer is insufficient to enable reviews; see [ADR 0011](docs/adr/0011-codex-memory-reviews-need-tool-free-proof.md).
 - **Anthropic API**: each review is one streamed request with no tools, no history, and inoai's fixed review instructions as the system prompt. It uses the model's default effort; `ANTHROPIC_API_EFFORT` does not apply. Its reply is capped at 16,000 tokens, and it times out after 600 seconds with no stream event. A reply that is not plain text fails the review. Reviews are billed to the key's Console organization.
+- **OpenAI-compatible API**: each review is one streamed request with no tools, no history, and inoai's fixed review instructions as the system message. `OPENAI_COMPATIBLE_REASONING_EFFORT` applies when set. Its reply is capped at the smaller of `OPENAI_COMPATIBLE_MAX_TOKENS` and 16,000 tokens, and it times out after 600 seconds with no stream event. A reply that is not plain text, holds tool calls, or does not end with `finish_reason: "stop"` fails the review. Reviews are billed to the endpoint's account.
 - **OpenCode** reviews are not supported.
 
 Codex and OpenCode homes record a `memory_review_skipped` Event and keep their review cursors, so no Messages are marked reviewed without a review.
 
-A review sends archived Message text, current Memory, pending Memory proposals, and recent Recaps to the runtime's provider (Anthropic, for Claude and Anthropic API homes), with secret-like lines replaced by `[redacted: secret-like text]`. inoai stores only the Recap, accepted Memory, and accepted proposals, never the prompt or the model's raw reply.
+A review sends archived Message text, current Memory, pending Memory proposals, and recent Recaps to the runtime's provider (Anthropic, for Claude and Anthropic API homes; the configured endpoint, for OpenAI-compatible API homes), with secret-like lines replaced by `[redacted: secret-like text]`. inoai stores only the Recap, accepted Memory, and accepted proposals, never the prompt or the model's raw reply.
 
 ### Memory proposals
 
@@ -1139,6 +1289,8 @@ Token and cost numbers depend on what each CLI reports. The adapters in `src/ino
 - **OpenCode** (`opencode-runtime.ts`): undocumented internals. Each `step_finish` event of `opencode run --format json --standalone` must still carry that step's own `tokens` and `cost`, with input excluding cache reads and writes and output excluding reasoning. Also recheck `--standalone` and the `opencode api --standalone GET /api/session/<id>` session check.
 
 The `anthropic-api` runtime (`anthropic-api-runtime.ts`) reads the Messages API `usage` object and needs no CLI check. Input is `input_tokens` + `cache_creation_input_tokens`, `cache_read_input_tokens` is cached input, and usage is summed across `pause_turn` continuations and fallback attempts. It records no cost.
+
+The `openai-compatible` runtime (`openai-compatible-runtime.ts`) reads the `usage` chunk that `stream_options.include_usage` requests and needs no CLI check. Input is `prompt_tokens`, output is `completion_tokens`, cached input is `prompt_tokens_details.cached_tokens`, and reasoning is `completion_tokens_details.reasoning_tokens`, each when present. Usage is summed across the Turn's requests. It records no cost. An endpoint that sends no usage chunk records no tokens.
 
 After a check, run `npm test` and update the versions below. Usage mapping last verified with:
 

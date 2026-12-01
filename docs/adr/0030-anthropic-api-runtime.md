@@ -23,6 +23,8 @@ The V1 rule "Codex and Claude never use the OpenAI or Anthropic API" now applies
 
 `loadConfiguration` never copies `.env` into `process.env`. A key in a `claude` home's `.env` therefore never reaches the Claude CLI.
 
+Note: [ADR 0033](0033-openai-compatible-runtime.md) later adds `openai-compatible` as a second provider that uses an API key. The `codex` and `claude` rules above are unchanged.
+
 ## Decisions
 
 Interview:
@@ -30,6 +32,7 @@ Interview:
 - **Q1.** Build a direct API runtime, not API-key auth for the existing CLIs.
 - **Q2.** Anthropic only. No OpenAI, OpenAI-compatible, Bedrock, Vertex, or Foundry runtime.
 - **Q3.** Chat plus Anthropic server tools only: `web_search_20260209` and `web_fetch_20260209`. No local tools, MCP servers, skill scripts, or approval cards. Nothing runs on the owner's machine.
+  - Note: [ADR 0033](0033-openai-compatible-runtime.md) supersedes Q2 and Q3 for the separate `openai-compatible` provider only. They still apply to `anthropic-api`.
 - **Q4.** History is stored as exact API content blocks in new append-only SQLite tables.
 - **Q5.** `ANTHROPIC_API_KEY` lives only in the runtime home's `.env`.
 - **Q6.** `ANTHROPIC_API_MODEL` defaults to `claude-opus-5-5` and accepts any model ID. `ANTHROPIC_API_EFFORT` is optional: `low`, `medium`, `high`, `xhigh`, or `max`. Unset means the model's own default.

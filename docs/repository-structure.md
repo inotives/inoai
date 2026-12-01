@@ -10,7 +10,7 @@ Deploy inoai into the folder it should assist. Each hidden runtime directory is 
 
 On first start, the core creates the runtime home from bundled templates and never overwrites an existing one. It opens the runtime home's `inoai.sqlite`, creates a missing database through the existing schema path, and reuses existing SQLite data. There is no automatic PostgreSQL-to-SQLite migration. One core process owns each runtime home and holds its lock. The UI reads the database and writes only Tasks and the equipped role, through short-lived connections (ADR 0026, ADR 0031). While the core runs, the local `allowlist:add`, `allowlist:disable`, `memory add`, `memory delete`, `role equip`, and `role unequip` commands also write through short-lived connections (ADR 0025); do not stop the core for them. A write waits up to 5 seconds for SQLite; if it reports a retryable busy error, run the command again. Runtime homes are git-ignored and must never be committed. Do not share one runtime home between machines.
 
-`agent.md` defines that instance's base role and personality. An owner-equipped Role from `roles/<role-id>.md` is appended after it as a switchable working mode (ADR 0031). On a Claude home, an optional `connections.json` adds MCP servers for chat Turns and Task Runs, with secrets referenced from `.env` (ADR 0032). Project guidance comes from each CLI's own loading: `AGENTS.md` for Codex and OpenCode, `CLAUDE.md` for Claude. The `anthropic-api` runtime has no local file access, so it reads no project guidance (ADR 0030).
+`agent.md` defines that instance's base role and personality. An owner-equipped Role from `roles/<role-id>.md` is appended after it as a switchable working mode (ADR 0031). On a Claude home, an optional `connections.json` adds MCP servers for chat Turns and Task Runs, with secrets referenced from `.env` (ADR 0032). Project guidance comes from each CLI's own loading: `AGENTS.md` for Codex and OpenCode, `CLAUDE.md` for Claude. The `anthropic-api` runtime has no local file access, so it reads no project guidance (ADR 0030). The `openai-compatible` runtime reads the project folder through its Local Tools, but it does not load `AGENTS.md` or `CLAUDE.md` automatically (ADR 0033).
 
 ## Deployment layout and runtime home
 
@@ -107,7 +107,7 @@ inoai/
     │   ├── transport/                # transport port, inbound policy, approval relay
     │   ├── migrations/               # PostgreSQL migration runner
     │   ├── connectors/
-    │   │   ├── agent-runtime/        # Codex, Claude, OpenCode, and Anthropic API adapters; concurrency probe
+    │   │   ├── agent-runtime/        # Codex, Claude, OpenCode, Anthropic API, and OpenAI-compatible adapters; local tool layer and shell runner; concurrency probe
     │   │   ├── discord/              # Discord transport adapter
     │   │   └── persistence/
     │   │       ├── sqlite/           # SQLite schema, queries, and operational store
