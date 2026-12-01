@@ -448,4 +448,4 @@ Delivered:
 - Task Runs with reads, plus writes only inside the run's result folder. No shell and no cards.
 - History in the existing `agent_history` tables with no schema change, Memory Review as one tool-free request, token usage, and `inoai setup` support.
 
-No images, web tools, MCP tools, OS sandbox, auto-approve, compaction, cost recording, skill scripts, or Postgres support. The live NIM check runs at feature acceptance with owner approval.
+No images, web tools, MCP tools, OS sandbox, auto-approve, compaction, cost recording, skill scripts, or Postgres support. The owner ran the live NIM check and accepted the feature on 2026-12-02. `moonshotai/kimi-k3.1-pro` passed the startup check, chat, and a multi-round tool Turn, then NIM returned HTTP 529 "Service temporarily overloaded" repeatedly. The remaining steps passed on `mistralai/mistral-large-4-1t-a52b`. A model list with a fallback model is backlog item BL-0071.
