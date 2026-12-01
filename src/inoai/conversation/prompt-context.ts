@@ -8,10 +8,12 @@ const stopWords = new Set(["about", "after", "again", "also", "could", "from", "
 // A secret label with its separator (an optional closing quote allows JSON keys such as "password": "x"), a bearer
 // value, a known token shape, or the start of a PEM private key.
 export const secretLike = /\b[\w-]*(?:password|passwd|secret|token|api[_-]?key|authorization)[\w-]*["']?\s*(?:[:=]|\bis\b)|\bBearer\s+\S+|\b(?:sk-[\w-]{12,}|gh[opurs]_[\w-]{20,}|[\w-]{24,}\.[\w-]{6,}\.[\w-]{20,})\b|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;
-// Value-shaped secrets only (IP-0010 D11): a bearer value, an sk- or gh[opurs]_ key, a JWT-shaped token, or a PEM
-// private key block through its END line (or the end of the text when the END line is missing). It has no keyword
-// heuristic, so ordinary code such as `const token = x` does not match. It has no `g` flag, so `test()` is stateless.
-export const secretValue = /\bBearer\s+[\w\-.~+/]{8,}=*|\bsk-[\w-]{12,}|\bgh[opurs]_[\w-]{20,}|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/;
+// Value-shaped secrets only (IP-0010 D11): a bearer value (the scheme in any case), an sk- or gh[opurs]_ key, a
+// JWT-shaped token, or a PEM private key block through its END line (or the end of the text when the END line is
+// missing). It has no keyword heuristic, so ordinary code such as `const token = x` does not match. It has no `g`
+// flag, so `test()` is stateless. Repeats are bounded so a long run cannot overflow the regex backtrack stack, and a
+// JWT starts only where no `[\w-]` character precedes it, so its worst case is linear (T-0008).
+export const secretValue = /\b[Bb][Ee][Aa][Rr][Ee][Rr]\s{1,64}[\w\-.~+/]{8,16384}={0,8}|\bsk-[\w-]{12,16384}|\bgh[opurs]_[\w-]{20,16384}|(?<![\w-])eyJ[\w-]{8,16384}\.[\w-]{8,16384}\.[\w-]{8,16384}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/;
 
 function terms(text: string): Set<string> {
   return new Set((text.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []).filter((word) => !stopWords.has(word)));

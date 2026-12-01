@@ -8,8 +8,9 @@ import { maskSecretValues, type ShellPreview } from "./local-tools.js";
 // the control. The process runs in its own process group so a timeout or cancel can stop the whole group.
 
 const outputCap = 32 * 1024;
-// Extra bytes kept past the cap so a secret cut at the cap boundary is still masked before the final cut.
-const maskSlack = 1024;
+// Extra bytes kept past the cap so a secret that crosses the cap is still masked before the final cut. 16 KB covers
+// a long JWT; memory stays bounded at cap + slack.
+const maskSlack = 16 * 1024;
 
 export type ShellRunOptions = {
   signal?: AbortSignal;

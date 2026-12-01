@@ -1,7 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath } from "node:fs/promises";
+import { access, link, lstat, mkdir, open, readdir, realpath, rename, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { performance } from "node:perf_hooks";
+import { Worker } from "node:worker_threads";
 
 import { secretValue } from "../../conversation/prompt-context.js";
 import { unifiedDiff } from "./unified-diff.js";
@@ -55,6 +57,11 @@ export const toolText = {
   commandMentionsProtected: "Refused: the command mentions a protected path.",
   failed: "Error: the tool failed.",
   noChange: "No change: the new content is the same as the current content.",
+  pathIsFolder: "Refused: path names a folder.",
+  searchTooSlow: "Refused: the search pattern took too long.",
+  searchCancelled: "Refused: the search was cancelled.",
+  globTooLong: "Refused: the glob is longer than 256 characters.",
+  readOnlyOrSpecial: "Refused: the file is read-only or has special permissions.",
 } as const;
 
 const readLineCap = 2_000;
@@ -66,6 +73,9 @@ const searchMatchCap = 200;
 const searchFileLimit = 1024 * 1024;
 const searchLineLimit = 500;
 const binaryProbeBytes = 8 * 1024;
+const regexTimeLimitMs = 2_000;
+const regexLineLimit = 4 * 1024;
+const globLengthLimit = 256;
 
 const pathProperty = { type: "string", description: "File path. Relative paths resolve against the project folder." };
 
@@ -96,7 +106,6 @@ export const localToolDefinitions = [
       parameters: {
         type: "object",
         properties: { path: { type: "string", description: "Folder path. Default is the project folder." } },
-        required: ["path"],
         additionalProperties: false,
       },
     },
@@ -164,9 +173,16 @@ export const localToolDefinitions = [
   },
 ] as const;
 
+const secretValueGlobal = new RegExp(secretValue.source, `${secretValue.flags.replace("g", "")}g`);
+
 /** Replaces every value-shaped secret (`secretValue`) with `[redacted]`. Applied to every tool result. */
 export function maskSecretValues(text: string): string {
-  return text.replace(new RegExp(secretValue.source, `${secretValue.flags.replace("g", "")}g`), "[redacted]");
+  return text.replace(secretValueGlobal, "[redacted]");
+}
+
+/** Like `maskSecretValues`, but keeps the line breaks inside each match, so line numbers do not move. */
+function maskKeepingLines(text: string): string {
+  return text.replace(secretValueGlobal, (match) => `[redacted]${"\n".repeat(match.split("\n").length - 1)}`);
 }
 
 /**
@@ -279,7 +295,7 @@ async function resolveForTaskWrite(roots: Roots, raw: string): Promise<Resolved>
   return { ok: true, real, display: displayPath(roots, real) };
 }
 
-type FileRead = { ok: true; bytes: Buffer; nlink: number } | { ok: false; text: string };
+type FileRead = { ok: true; bytes: Buffer; nlink: number; mode: number } | { ok: false; text: string };
 
 /**
  * Opens with O_RDONLY|O_NONBLOCK|O_NOFOLLOW (M6), so a FIFO cannot block the open, then requires fstat to report a
@@ -307,8 +323,18 @@ async function readRegularFile(real: string, limit: number): Promise<FileRead> {
       if (bytesRead === 0) break;
       total += bytesRead;
     }
-    return { ok: true, bytes: buffer.subarray(0, total), nlink: info.nlink };
+    return { ok: true, bytes: buffer.subarray(0, total), nlink: info.nlink, mode: info.mode };
   } finally { await handle.close(); }
+}
+
+/**
+ * True when a change must not replace the file: the owner write bit is clear, the process cannot write it
+ * (`access(W_OK)`), or the setuid or setgid bit is set. The atomic rename would otherwise bypass a read-only mode
+ * or carry a special bit onto new content.
+ */
+async function readOnlyOrSpecial(real: string, mode: number): Promise<boolean> {
+  if ((mode & 0o200) === 0 || (mode & 0o6000) !== 0) return true;
+  try { await access(real, constants.W_OK); return false; } catch { return true; }
 }
 
 function isBinary(bytes: Buffer): boolean {
@@ -351,7 +377,8 @@ async function readFileTool(roots: Roots, args: Args): Promise<ToolDecision> {
   const file = await readRegularFile(target.real, readFileLimit);
   if (!file.ok) return { kind: "refused", content: file.text };
   if (isBinary(file.bytes)) return { kind: "refused", content: toolText.binaryFile };
-  const text = file.bytes.toString("utf8");
+  // Mask the whole file before the line and byte caps, so a secret that crosses a cap is still masked.
+  const text = maskKeepingLines(file.bytes.toString("utf8"));
   if (text === "") return { kind: "result", content: "(empty file)" };
   const lines = text.endsWith("\n") ? text.slice(0, -1).split("\n") : text.split("\n");
   const first = offset ?? 1;
@@ -398,21 +425,142 @@ async function listDirTool(roots: Roots, args: Args): Promise<ToolDecision> {
   return { kind: "result", content: `${shown.join("\n")}${note}` };
 }
 
-function globToRegExp(glob: string): RegExp {
-  let source = "";
-  for (let index = 0; index < glob.length; index++) {
-    const char = glob[index];
-    if (char === "*" && glob[index + 1] === "*") {
+type GlobToken = { kind: "char"; char: string } | { kind: "one" | "star" | "globstar" | "globstar-slash" };
+
+/**
+ * Compiles a glob to a matcher: `**\/` matches zero or more folders, `**` any text, `*` any text without `/`, and `?`
+ * one character other than `/`. Repeated `**` path segments collapse to one, which keeps the meaning. The matcher
+ * simulates the pattern as a state set, so its cost is at most the name length times the glob length, with no
+ * backtracking. Exported for tests.
+ */
+export function compileGlob(glob: string): (name: string) => boolean {
+  const segments = glob.split("/");
+  const collapsed = segments.filter((segment, index) => !(segment === "**" && segments[index - 1] === "**")).join("/");
+  const tokens: GlobToken[] = [];
+  for (let index = 0; index < collapsed.length; index++) {
+    const char = collapsed[index];
+    if (char === "*" && collapsed[index + 1] === "*") {
       index++;
-      if (glob[index + 1] === "/") { index++; source += "(?:.*/)?"; } else source += ".*";
-    } else if (char === "*") source += "[^/]*";
-    else if (char === "?") source += "[^/]";
-    else source += char.replace(/[\\^$.+()|[\]{}]/g, "\\$&");
+      if (collapsed[index + 1] === "/") { index++; tokens.push({ kind: "globstar-slash" }); } else tokens.push({ kind: "globstar" });
+    } else if (char === "*") tokens.push({ kind: "star" });
+    else if (char === "?") tokens.push({ kind: "one" });
+    else tokens.push({ kind: "char", char });
   }
-  return new RegExp(`^${source}$`);
+  const size = tokens.length;
+  // Two state sets: `entry[i]` means the next token to match is i. For a `**/` token, `loop[i]` means its `.*` part has
+  // started: it stays on any character and moves on only after a `/`. Only `entry[i]` may skip a `**/` token.
+  const close = (entry: Uint8Array, loop: Uint8Array) => {
+    for (let index = 0; index < size; index++) {
+      if (!entry[index]) continue;
+      const kind = tokens[index].kind;
+      if (kind === "globstar-slash") loop[index] = 1;
+      if (kind !== "char" && kind !== "one") entry[index + 1] = 1;
+    }
+  };
+  return (name) => {
+    let entry = new Uint8Array(size + 1);
+    let loop = new Uint8Array(size);
+    entry[0] = 1;
+    close(entry, loop);
+    for (let position = 0; position < name.length; position++) {
+      const char = name[position];
+      const nextEntry = new Uint8Array(size + 1);
+      const nextLoop = new Uint8Array(size);
+      let any = false;
+      for (let index = 0; index < size; index++) {
+        const token = tokens[index];
+        if (loop[index]) {
+          nextLoop[index] = 1;
+          if (char === "/") nextEntry[index + 1] = 1;
+          any = true;
+        }
+        if (!entry[index]) continue;
+        if (token.kind === "char") { if (token.char === char) nextEntry[index + 1] = 1; } else if (token.kind === "one") { if (char !== "/") nextEntry[index + 1] = 1; } else if (token.kind === "star") { if (char !== "/") nextEntry[index] = 1; } else if (token.kind === "globstar") nextEntry[index] = 1;
+        any = true;
+      }
+      if (!any) return false;
+      close(nextEntry, nextLoop);
+      entry = nextEntry;
+      loop = nextLoop;
+    }
+    return entry[size] === 1;
+  };
 }
 
-async function searchFilesTool(roots: Roots, args: Args): Promise<ToolDecision> {
+// The regex search worker (T-0008). It runs from source text with only a built-in import, so it works from `dist/`
+// and from the standalone bundle alike. Each message carries one file's masked text; the reply lists the indexes of
+// the matching lines, at most `limit`. Each line is tested only on its first `regexLineLimit` characters.
+const regexWorkerSource = `
+const { parentPort, workerData } = require("node:worker_threads");
+const expression = new RegExp(workerData.source);
+parentPort.on("message", ({ text, limit }) => {
+  const found = [];
+  let longLine = false;
+  const lines = text.split("\\n");
+  for (let index = 0; index < lines.length && found.length < limit; index++) {
+    let line = lines[index];
+    if (line.length > ${regexLineLimit}) { line = line.slice(0, ${regexLineLimit}); longLine = true; }
+    if (expression.test(line)) found.push(index);
+  }
+  parentPort.postMessage({ found, longLine });
+});
+`;
+
+export type RegexReply = { found: number[]; longLine: boolean } | "too-slow" | "cancelled" | "failed";
+
+/**
+ * Runs regex tests in a worker thread, so a catastrophic pattern cannot block the event loop. All calls share one
+ * `regexTimeLimitMs` budget of wall-clock wait. On expiry or abort, the worker is terminated. A persistent `error`
+ * and `exit` listener records a worker failure at any time, even between files, so it never becomes an unhandled
+ * error; the current or next `match()` then returns "failed". Exported for tests.
+ */
+export class RegexSearch {
+  private readonly worker: Worker;
+  private budget = regexTimeLimitMs;
+  private ended = false;
+  private broken = false;
+
+  constructor(source: string, private readonly signal?: AbortSignal) {
+    this.worker = new Worker(regexWorkerSource, { eval: true, workerData: { source } });
+    this.worker.on("error", () => { this.broken = true; });
+    this.worker.on("exit", () => { this.broken = true; });
+  }
+
+  match(text: string, limit: number): Promise<RegexReply> {
+    if (this.ended || this.broken) { this.end(); return Promise.resolve("failed"); }
+    if (this.signal?.aborted) { this.end(); return Promise.resolve("cancelled"); }
+    return new Promise((resolve) => {
+      const started = performance.now();
+      const done = (reply: RegexReply) => {
+        clearTimeout(timer);
+        this.worker.off("message", onMessage);
+        this.worker.off("error", onError);
+        this.worker.off("exit", onError);
+        this.signal?.removeEventListener("abort", onAbort);
+        this.budget -= performance.now() - started;
+        if (typeof reply === "string") this.end();
+        resolve(reply);
+      };
+      const onMessage = (reply: { found: number[]; longLine: boolean }) => done(reply);
+      const onError = () => done("failed");
+      const onAbort = () => done("cancelled");
+      const timer = setTimeout(() => done("too-slow"), Math.max(0, this.budget));
+      this.worker.on("message", onMessage);
+      this.worker.on("error", onError);
+      this.worker.on("exit", onError);
+      this.signal?.addEventListener("abort", onAbort, { once: true });
+      this.worker.postMessage({ text, limit });
+    });
+  }
+
+  end(): void {
+    if (this.ended) return;
+    this.ended = true;
+    void this.worker.terminate().catch(() => undefined);
+  }
+}
+
+async function searchFilesTool(roots: Roots, args: Args, signal?: AbortSignal): Promise<ToolDecision> {
   const pattern = stringArg(args, "pattern");
   const path = stringArg(args, "path", { optional: true });
   const glob = stringArg(args, "glob", { optional: true });
@@ -420,53 +568,73 @@ async function searchFilesTool(roots: Roots, args: Args): Promise<ToolDecision> 
   if (pattern === null || pattern === undefined || path === null || glob === null || (regex !== undefined && typeof regex !== "boolean")) {
     return { kind: "refused", content: toolText.invalidArguments };
   }
-  let matcher: (line: string) => boolean;
   if (regex === true) {
-    let expression: RegExp;
-    try { expression = new RegExp(pattern); } catch { return { kind: "refused", content: toolText.invalidArguments }; }
-    matcher = (line) => expression.test(line);
-  } else matcher = (line) => line.includes(pattern);
-  const globMatcher = glob === undefined ? undefined : globToRegExp(glob);
+    try { new RegExp(pattern); } catch { return { kind: "refused", content: toolText.invalidArguments }; }
+  }
+  if (glob !== undefined && glob.length > globLengthLimit) return { kind: "refused", content: toolText.globTooLong };
+  const globMatcher = glob === undefined ? undefined : compileGlob(glob);
   const target = await resolveForRead(roots, path ?? ".");
   if (!target.ok) return { kind: "refused", content: target.text };
   let rootInfo;
   try { rootInfo = await lstat(target.real); } catch { return { kind: "refused", content: toolText.notFound }; }
+  if (!rootInfo.isFile() && !rootInfo.isDirectory()) return { kind: "refused", content: toolText.notRegularFile };
   const matches: string[] = [];
   let capped = false;
+  let longLine = false;
+  let failure: Exclude<RegexReply, { found: number[] }> | undefined;
+  const regexSearch = regex === true ? new RegexSearch(pattern, signal) : undefined;
   const searchFile = async (real: string, relativeName: string): Promise<void> => {
-    if (globMatcher && !(glob?.includes("/") ? globMatcher.test(relativeName) : globMatcher.test(basename(relativeName)))) return;
+    if (globMatcher && !(glob?.includes("/") ? globMatcher(relativeName) : globMatcher(basename(relativeName)))) return;
     const file = await readRegularFile(real, searchFileLimit);
     if (!file.ok || isBinary(file.bytes)) return;
-    const lines = file.bytes.toString("utf8").split("\n");
-    for (const [index, line] of lines.entries()) {
-      if (!matcher(line)) continue;
+    // Mask the whole file first: a secret is neither shown nor matchable, and the 500-character cut cannot split one.
+    const text = maskKeepingLines(file.bytes.toString("utf8"));
+    const lines = text.split("\n");
+    let found: number[];
+    if (regexSearch) {
+      const reply = await regexSearch.match(text, searchMatchCap - matches.length + 1);
+      if (typeof reply === "string") { failure = reply; return; }
+      found = reply.found;
+      longLine ||= reply.longLine;
+    } else {
+      found = [];
+      for (let index = 0; index < lines.length && found.length <= searchMatchCap - matches.length; index++) if (lines[index].includes(pattern)) found.push(index);
+    }
+    for (const index of found) {
       if (matches.length >= searchMatchCap) { capped = true; return; }
+      const line = lines[index];
       const shown = line.length > searchLineLimit ? `${line.slice(0, searchLineLimit)}…` : line;
       matches.push(`${displayPath(roots, real)}:${index + 1}: ${shown}`);
     }
   };
-  if (rootInfo.isFile()) await searchFile(target.real, basename(target.real));
-  else if (rootInfo.isDirectory()) {
-    const stack: Array<{ real: string; rel: string }> = [{ real: target.real, rel: "" }];
-    while (stack.length && !capped) {
-      const folder = stack.pop() as { real: string; rel: string };
-      let entries;
-      try { entries = await readdir(folder.real, { withFileTypes: true }); } catch { continue; }
-      entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-      const subfolders: Array<{ real: string; rel: string }> = [];
-      for (const entry of entries) {
-        if (capped) break;
-        const real = join(folder.real, entry.name);
-        const rel = folder.rel ? `${folder.rel}/${entry.name}` : entry.name;
-        if (protectedName(entry.name) || skippedHomePath(roots, real)) continue;
-        if (entry.isDirectory()) subfolders.push({ real, rel });
-        else if (entry.isFile()) await searchFile(real, rel);
+  try {
+    if (rootInfo.isFile()) await searchFile(target.real, basename(target.real));
+    else {
+      const stack: Array<{ real: string; rel: string }> = [{ real: target.real, rel: "" }];
+      while (stack.length && !capped && !failure) {
+        const folder = stack.pop() as { real: string; rel: string };
+        let entries;
+        try { entries = await readdir(folder.real, { withFileTypes: true }); } catch { continue; }
+        entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        const subfolders: Array<{ real: string; rel: string }> = [];
+        for (const entry of entries) {
+          if (capped || failure) break;
+          const real = join(folder.real, entry.name);
+          const rel = folder.rel ? `${folder.rel}/${entry.name}` : entry.name;
+          if (protectedName(entry.name) || skippedHomePath(roots, real)) continue;
+          if (entry.isDirectory()) subfolders.push({ real, rel });
+          else if (entry.isFile()) await searchFile(real, rel);
+        }
+        stack.push(...subfolders.reverse());
       }
-      stack.push(...subfolders.reverse());
     }
-  } else return { kind: "refused", content: toolText.notRegularFile };
-  if (matches.length === 0) return { kind: "result", content: "No matches." };
-  return { kind: "result", content: `${matches.join("\n")}${capped ? `\n[Truncated: stopped after ${searchMatchCap} matches.]` : ""}` };
+  } finally { regexSearch?.end(); }
+  if (failure === "too-slow") return { kind: "refused", content: toolText.searchTooSlow };
+  if (failure === "cancelled") return { kind: "refused", content: toolText.searchCancelled };
+  if (failure === "failed") return { kind: "refused", content: toolText.failed };
+  const longNote = longLine ? `\n[Note: lines longer than 4 KB were tested only on their first 4 KB.]` : "";
+  if (matches.length === 0) return { kind: "result", content: `No matches.${longNote}` };
+  return { kind: "result", content: `${matches.join("\n")}${capped ? `\n[Truncated: stopped after ${searchMatchCap} matches.]` : ""}${longNote}` };
 }
 
 /** Builds a write preview: reads the current file safely (or notes it is absent) and computes the full diff. */
@@ -482,6 +650,7 @@ async function buildWritePreview(kind: "write" | "edit", real: string, display: 
     const file = await readRegularFile(real, changeFileLimit);
     if (!file.ok) return { kind: "refused", content: file.text };
     if (file.nlink !== 1) return { kind: "refused", content: toolText.unsafeFile };
+    if (await readOnlyOrSpecial(real, file.mode)) return { kind: "refused", content: toolText.readOnlyOrSpecial };
     if (isBinary(file.bytes)) return { kind: "refused", content: toolText.binaryFile };
     current = file.bytes.toString("utf8");
     previousHash = hashOf(file.bytes);
@@ -506,6 +675,7 @@ async function changeTool(roots: Roots, policy: ToolPolicy, kind: "write" | "edi
   if (policy.mode === "read-only") return { kind: "refused", content: toolText.writeNotAllowed };
   const path = stringArg(args, "path");
   if (path === null || path === undefined) return { kind: "refused", content: toolText.invalidArguments };
+  if (path.endsWith("/")) return { kind: "refused", content: toolText.pathIsFolder };
   let next: (current: string | null) => string | ToolDecision;
   if (kind === "write") {
     const content = stringArg(args, "content", { allowEmpty: true });
@@ -528,9 +698,10 @@ async function changeTool(roots: Roots, policy: ToolPolicy, kind: "write" | "edi
 /**
  * Decides one tool call. Reads run now. In `chat` mode, writes, edits, and shell commands return a preview that needs
  * owner approval. In `task` mode, writes and edits inside `writeRoot` run now and everything else that changes state is
- * refused. In `read-only` mode, only reads run. Every returned text is fixed or masked with `secretValue`.
+ * refused. In `read-only` mode, only reads run. Every returned text is fixed or masked with `secretValue`. An optional
+ * `signal` (the Turn's abort) stops a running regex search.
  */
-export async function decideToolCall(context: ToolContext, toolName: string, rawArguments: string): Promise<ToolDecision> {
+export async function decideToolCall(context: ToolContext, toolName: string, rawArguments: string, options: { signal?: AbortSignal } = {}): Promise<ToolDecision> {
   const args = parseArgs(rawArguments);
   if (args === undefined) return { kind: "refused", content: toolText.invalidArguments };
   let decision: ToolDecision;
@@ -539,7 +710,7 @@ export async function decideToolCall(context: ToolContext, toolName: string, raw
     switch (toolName) {
       case "read_file": decision = await readFileTool(roots, args); break;
       case "list_dir": decision = await listDirTool(roots, args); break;
-      case "search_files": decision = await searchFilesTool(roots, args); break;
+      case "search_files": decision = await searchFilesTool(roots, args, options.signal); break;
       case "write_file": decision = await changeTool(roots, context.policy, "write", args); break;
       case "edit_file": decision = await changeTool(roots, context.policy, "edit", args); break;
       case "run_shell": decision = await shellDecision(roots, context, args); break;
@@ -561,48 +732,90 @@ async function shellDecision(roots: Roots, context: ToolContext, args: Args): Pr
 }
 
 /**
- * Applies a write or edit preview after approval (or at once for a Task-mode write) with the M7 re-checks: the real
- * path must be unchanged, the file is opened with O_NOFOLLOW, it must be a regular file with one link, and its content
- * hash must equal the preview hash (or the file must still be absent). Returns fixed, masked text.
+ * The M7 re-checks, run immediately before the rename: the real path and its folder are unchanged, and the target is
+ * either still absent (new file) or opened with O_NOFOLLOW as a regular file with one link whose content hash equals
+ * the preview hash, that is writable, and that has no setuid or setgid bit. Returns refusal text, or undefined when
+ * every check passes.
+ */
+async function writeRechecks(preview: WritePreview, folder: string): Promise<string | undefined> {
+  if (await realOrNearest(preview.realPath) !== preview.realPath) return toolText.changedAfterPreview;
+  if (await realpath(folder) !== folder) return toolText.changedAfterPreview;
+  if (preview.previousHash === null) {
+    try { await lstat(preview.realPath); } catch (error) {
+      if (errorCode(error) === "ENOENT") return undefined;
+      throw error;
+    }
+    return toolText.changedAfterPreview;
+  }
+  let handle;
+  try {
+    handle = await open(preview.realPath, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  } catch (error) {
+    return ["ENOENT", "ELOOP", "EMLINK", "ENOTDIR", "EISDIR"].includes(errorCode(error) ?? "") ? toolText.changedAfterPreview : toolText.failed;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.nlink !== 1 || info.size > changeFileLimit) return toolText.changedAfterPreview;
+    if (await readOnlyOrSpecial(preview.realPath, info.mode)) return toolText.readOnlyOrSpecial;
+    const buffer = Buffer.alloc(info.size);
+    let total = 0;
+    while (total < info.size) {
+      const { bytesRead } = await handle.read(buffer, total, info.size - total, total);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+    }
+    return hashOf(buffer.subarray(0, total)) === preview.previousHash ? undefined : toolText.changedAfterPreview;
+  } finally { await handle.close(); }
+}
+
+/**
+ * Applies a write or edit preview after approval (or at once for a Task-mode write). The new content goes to a temp
+ * file in the same folder (O_CREAT|O_EXCL|O_NOFOLLOW, written in full, with the old file's mode or 0o644). The M7
+ * re-checks then run, and the temp file is renamed over the target (or hard-linked to a new target, which fails if
+ * the name appeared). On any failure, the temp file is removed and the target is unchanged. Returns fixed, masked text.
  */
 export async function executeApprovedWrite(preview: WritePreview): Promise<string> {
+  const folder = dirname(preview.realPath);
+  let temp: string | undefined;
   try {
     if (await realOrNearest(preview.realPath) !== preview.realPath) return toolText.changedAfterPreview;
+    let mode = 0o644;
+    if (preview.previousHash === null) await mkdir(folder, { recursive: true });
+    else {
+      let info;
+      try { info = await lstat(preview.realPath); } catch { return toolText.changedAfterPreview; }
+      if (!info.isFile()) return toolText.changedAfterPreview;
+      mode = info.mode & 0o7777;
+    }
+    if (await realpath(folder) !== folder) return toolText.changedAfterPreview;
+    const name = join(folder, `.inoai-write-${randomBytes(8).toString("hex")}.tmp`);
+    const handle = await open(name, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
+    temp = name;
+    try {
+      const bytes = Buffer.from(preview.content, "utf8");
+      let written = 0;
+      while (written < bytes.length) {
+        const { bytesWritten } = await handle.write(bytes, written, bytes.length - written, written);
+        if (bytesWritten === 0) throw new Error("no progress");
+        written += bytesWritten;
+      }
+      await handle.chmod(mode);
+      await handle.sync();
+    } finally { await handle.close(); }
+    const refusal = await writeRechecks(preview, folder);
+    if (refusal) return refusal;
     if (preview.previousHash === null) {
-      const folder = dirname(preview.realPath);
-      await mkdir(folder, { recursive: true });
-      if (await realpath(folder) !== folder) return toolText.changedAfterPreview;
-      let handle;
-      try {
-        handle = await open(preview.realPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
-      } catch (error) {
-        return errorCode(error) === "EEXIST" || errorCode(error) === "ELOOP" ? toolText.changedAfterPreview : toolText.failed;
+      try { await link(temp, preview.realPath); } catch (error) {
+        return errorCode(error) === "EEXIST" ? toolText.changedAfterPreview : toolText.failed;
       }
-      try { await handle.writeFile(preview.content, "utf8"); } finally { await handle.close(); }
     } else {
-      let handle;
-      try {
-        handle = await open(preview.realPath, constants.O_RDWR | constants.O_NONBLOCK | constants.O_NOFOLLOW);
-      } catch (error) {
-        return ["ENOENT", "ELOOP", "EMLINK", "ENOTDIR", "EISDIR"].includes(errorCode(error) ?? "") ? toolText.changedAfterPreview : toolText.failed;
-      }
-      try {
-        const info = await handle.stat();
-        if (!info.isFile() || info.nlink !== 1 || info.size > changeFileLimit) return toolText.changedAfterPreview;
-        const buffer = Buffer.alloc(info.size);
-        let total = 0;
-        while (total < info.size) {
-          const { bytesRead } = await handle.read(buffer, total, info.size - total, total);
-          if (bytesRead === 0) break;
-          total += bytesRead;
-        }
-        if (hashOf(buffer.subarray(0, total)) !== preview.previousHash) return toolText.changedAfterPreview;
-        await handle.truncate(0);
-        await handle.write(Buffer.from(preview.content, "utf8"), 0, Buffer.byteLength(preview.content), 0);
-      } finally { await handle.close(); }
+      await rename(temp, preview.realPath);
+      temp = undefined;
     }
     return maskSecretValues(`${preview.kind === "write" ? "Wrote" : "Edited"} ${preview.path}.`);
   } catch {
     return toolText.failed;
+  } finally {
+    if (temp) await unlink(temp).catch(() => undefined);
   }
 }
