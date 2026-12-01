@@ -135,9 +135,11 @@ async function transaction<T>(pool: Pool, work: (client: PoolClient) => Promise<
 /** Async persistence boundary used by the conversation, review, and Manual Memory layers. */
 export interface OperationalStore {
   recoverStaleWork(actor?: string): Promise<void>;
-  createCommandApproval?(sessionId: number, runtimeApprovalId: string, expiresAt: number): Promise<ApprovalRecord>;
+  /** `summary` is a fixed text from `approval-records.ts`, never a preview. */
+  createCommandApproval?(sessionId: number, runtimeApprovalId: string, expiresAt: number, actor: string, summary: string): Promise<ApprovalRecord>;
   setCommandApprovalCard?(approvalId: number, messageId: number): Promise<boolean>;
-  resolveCommandApproval?(approvalId: number, state: "approved" | "rejected" | "expired" | "failed"): Promise<boolean>;
+  /** `actor` defaults to the Codex runtime actor. */
+  resolveCommandApproval?(approvalId: number, state: "approved" | "rejected" | "expired" | "failed", actor?: string): Promise<boolean>;
   legacyApprovalNotices?(): Promise<Array<{ id: number; session_id: number; conversation_id: string; transport: "discord"; workspace_id: string; external_message_id: string | null }>>;
   claimLegacyApprovalNotice?(id: number): Promise<boolean>;
   resolveLegacyApprovalNotice?(id: number, messageId: number): Promise<void>;

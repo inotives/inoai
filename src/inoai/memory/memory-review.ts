@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { RuntimeFailure } from "../agent-runtime/ports.js";
 import type { AgentRuntime, RuntimeFailureKind } from "../agent-runtime/ports.js";
-import { legacyApprovalNotice, permissionDeclinedNotice, permissionSkippedNotice } from "../transport/approval-relay.js";
+import { legacyApprovalNotice, previousLegacyApprovalNotice, permissionDeclinedNotice, permissionSkippedNotice } from "../transport/approval-relay.js";
 import { fixedTurnNotices, providerMismatchNotice } from "../conversation/conversation-worker.js";
 import { completeMemoryReview, createEvent, createMemory, createMemoryReview, listMemories, listPendingMemoryProposals, maxReviewProposals, messagesForMemoryReview, softDeleteMemory, storeReviewProposals } from "../connectors/persistence/sqlite/legacy-database.js";
 import type { MemoryProposalRecord, MemoryRecord, MemoryReviewRecord, MessageRecord, ReviewProposalDraft, ReviewProposalSkip } from "../connectors/persistence/sqlite/legacy-database.js";
@@ -185,6 +185,7 @@ function fixedNotices(runtime: AgentRuntime): Set<string> {
     anthropicApiRefusalNotice,
     anthropicApiMaxTokensNotice,
     legacyApprovalNotice,
+    previousLegacyApprovalNotice,
     legacyRedactedBody,
   ]);
 }

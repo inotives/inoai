@@ -740,7 +740,7 @@ test("production SQLite startup recovers legacy approval controls and sends one 
       };
       const transport = await startTransport(recovered, undefined, discord, undefined, undefined, recovered.store);
       assert.deepEqual(fake.editedApprovals, ["old-control"]);
-      assert.deepEqual(fake.sent[0], { content: "A saved Codex approval could not be resumed after restart. No action was approved.", components: [] });
+      assert.deepEqual(fake.sent[0], { content: "A saved approval could not be resumed after restart. This card cannot approve anything. Please make a fresh request.", components: [] });
       assert(fake.sent.some((message) => JSON.stringify(message).includes("Please make a fresh request")));
       assert(!JSON.stringify(fake.sent).includes("secret-123"));
       assert.equal(typeof recovered.database.prepare("SELECT resolution_message_id FROM approvals WHERE runtime_approval_id = 'lost-json-rpc'").get()?.resolution_message_id, "number");
@@ -768,6 +768,49 @@ test("production SQLite startup recovers legacy approval controls and sends one 
       await transport.stop();
     } finally {
       await again.release();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("startup recovery fails a pending local tool approval and edits its card with the neutral notice", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "inoai-local-approval-restart-"));
+  try {
+    const home = await bootstrapRuntimeHome(directory);
+    await writeFile(home.envFile, validEnv);
+    const first = await startWithProductionStore(directory);
+    const session = createSession(first.database, {
+      user_id: first.owner.id, transport: "discord", workspace_id: "guild", parent_conversation_id: "channel",
+      conversation_id: "thread", initiating_external_message_id: "initial", agent_provider: "openai-compatible",
+      agent_session_id: "oc-thread", project_path: directory,
+    });
+    const card = archiveMessage(first.database, {
+      session_id: session.id, transport: "discord", workspace_id: "guild", external_message_id: "tool-card",
+      external_author_id: null, user_id: null, direction: "agent", body: "Local tool approval card",
+      reply_to_external_message_id: null, in_reply_to_message_id: null, state: "completed",
+    });
+    first.database.prepare(`INSERT INTO approvals (session_id, runtime_approval_id, request_message_id, summary, expires_at, created_by, updated_by)
+      VALUES (?, 'local-tool', ?, 'Local tool approval (preview shown only in Discord)', unixepoch() + 900, 'runtime:openai-compatible', 'runtime:openai-compatible')`)
+      .run(session.id, card.message!.id);
+    await first.release();
+
+    const recovered = await startWithProductionStore(directory);
+    try {
+      const approval = recovered.database.prepare("SELECT state, summary FROM approvals WHERE runtime_approval_id = 'local-tool'").get();
+      assert.equal(approval?.state, "failed");
+      assert.equal(approval?.summary, "Local tool approval (preview shown only in Discord)");
+      assert.equal(listMessages(recovered.database, session.id).find((message) => message.id === card.message!.id)?.body, "Local tool approval card");
+      assert.equal(listEvents(recovered.database, session.id).filter((event) => event.event_type === "approval_failed_restart").length, 1);
+      const fake = new FakeClient();
+      const transport = await startTransport(recovered, undefined, new DiscordTransport("token", fake as unknown as Client), undefined, undefined, recovered.store);
+      const neutral = "A saved approval could not be resumed after restart. This card cannot approve anything. Please make a fresh request.";
+      assert.deepEqual(fake.editedApprovals, ["tool-card"]);
+      assert.deepEqual(fake.sent[0], { content: neutral, components: [] });
+      assert.equal(listMessages(recovered.database, session.id).filter((message) => message.body === neutral).length, 1);
+      await transport.stop();
+    } finally {
+      await recovered.release();
     }
   } finally {
     await rm(directory, { recursive: true, force: true });

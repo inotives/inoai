@@ -653,6 +653,61 @@ test("allowlist CLI adds and disables users while a separate runtime process hol
   }
 });
 
+test("live maintenance works after resolved approvals of both kinds and waits while one is pending", async () => {
+  const deployment = await temporaryDeployment();
+  const connectDirectory = ".robin-xai-test";
+  let lockHolder: Awaited<ReturnType<typeof startRuntimeLockHolder>> | undefined;
+  try {
+    const home = await bootstrapRuntimeHome(deployment, connectDirectory);
+    await writeFile(home.envFile, validEnv);
+    const instance = await start(deployment, connectDirectory);
+    const store = instance.store;
+    const kinds = [
+      { provider: "codex", actor: "runtime:codex", summary: "Codex command approval (preview shown only in Discord)", body: "Codex command approval card" },
+      { provider: "openai-compatible", actor: "runtime:openai-compatible", summary: "Local tool approval (preview shown only in Discord)", body: "Local tool approval card" },
+    ];
+    for (const [index, kind] of kinds.entries()) {
+      const session = await store.createSession({
+        user_id: instance.owner.id, transport: "discord", workspace_id: instance.configuration.discordGuildId,
+        parent_conversation_id: "channel", conversation_id: `approval-thread-${index}`,
+        initiating_external_message_id: `approval-init-${index}`, agent_provider: kind.provider,
+        agent_session_id: `approval-session-${index}`, project_path: deployment,
+      }, "test");
+      const approval = await store.createCommandApproval!(session.id, `approval-${index}`, Math.ceil(Date.now() / 1000) + 900, kind.actor, kind.summary);
+      const card = await store.archiveMessage({
+        session_id: session.id, transport: "discord", workspace_id: instance.configuration.discordGuildId,
+        external_message_id: `approval-card-${index}`, external_author_id: null, user_id: null, direction: "agent",
+        body: kind.body, reply_to_external_message_id: null, in_reply_to_message_id: null, state: "completed",
+      }, "transport:discord");
+      assert.equal(await store.setCommandApprovalCard!(approval.id, card.message!.id), true);
+      assert.equal(await store.resolveCommandApproval!(approval.id, index === 0 ? "approved" : "rejected", kind.actor), true);
+    }
+    await instance.release();
+
+    lockHolder = await startRuntimeLockHolder(deployment, connectDirectory);
+    const add = await runCli(deployment, ["allowlist:add", "--user-id", "555555555555555555", "--display-name", "Family", "--connect-dir", connectDirectory]);
+    assert.equal(add.code, 0, add.stderr);
+    const memory = await runCli(deployment, ["memory", "add", "Prefers short answers", "--connect-dir", connectDirectory]);
+    assert.equal(memory.code, 0, memory.stderr);
+
+    const database = new DatabaseSync(home.databaseFile);
+    try {
+      const summaries = database.prepare("SELECT DISTINCT summary FROM approvals ORDER BY summary").all() as Array<{ summary: string }>;
+      assert.deepEqual(summaries.map((row) => row.summary), ["Codex command approval (preview shown only in Discord)", "Local tool approval (preview shown only in Discord)"]);
+      database.prepare(`INSERT INTO approvals (session_id, runtime_approval_id, summary, expires_at, created_by, updated_by)
+        SELECT session_id, 'approval-open', summary, expires_at, created_by, updated_by FROM approvals WHERE runtime_approval_id = 'approval-1'`).run();
+    } finally {
+      database.close();
+    }
+    const blocked = await runCli(deployment, ["memory", "add", "Blocked while a card is open", "--connect-dir", connectDirectory]);
+    assert.notEqual(blocked.code, 0);
+    assert.match(blocked.stderr, /runtime startup recovery is required/);
+  } finally {
+    await lockHolder?.stop();
+    await rm(deployment, { recursive: true, force: true });
+  }
+});
+
 test("allowlist CLI reports SQLite busy as retryable without partial writes or identifiers", async () => {
   const deployment = await temporaryDeployment();
   const connectDirectory = ".robin-xai-test";

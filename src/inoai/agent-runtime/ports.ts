@@ -67,3 +67,28 @@ export interface AgentHistoryStore {
   /** Appends one Turn's rows after the last ordinal in one transaction. Nothing is written if any row fails. */
   appendHistory(sessionId: number, agentSessionId: string, entries: AgentHistoryEntry[], actor?: string): Promise<void>;
 }
+
+/**
+ * One action that needs owner approval, as shown on the approval card. `command` runs a shell command in `cwd`.
+ * `write` and `edit` change the file at `path`; `diff` is the full unified diff of the change.
+ */
+export type ToolApprovalPreview =
+  | { kind: "command"; command: string; cwd: string }
+  | { kind: "write"; path: string; diff: string }
+  | { kind: "edit"; path: string; diff: string };
+
+/**
+ * The owner's decision. `refused` means no card was posted because the preview cannot be shown safely or completely
+ * (or the transport cannot show cards); the runtime answers the model with its fixed "too large or cannot be shown
+ * safely" text. `rejected`, `expired`, and `failed` mean the action must not run.
+ */
+export type ToolApprovalOutcome = "approved" | "rejected" | "expired" | "failed" | "refused";
+
+/** Provider-neutral owner approval for one tool action. It never exposes the chat transport to the runtime. */
+export interface ToolApprovals {
+  /**
+   * Shows one approval card and waits for the owner. Resolves once. When `signal` aborts first, the card is closed,
+   * the row is marked failed, and the result is `failed`.
+   */
+  request(agentSessionId: string, preview: ToolApprovalPreview, signal: AbortSignal): Promise<ToolApprovalOutcome>;
+}

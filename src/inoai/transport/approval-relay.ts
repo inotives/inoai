@@ -3,6 +3,7 @@ import { isAbsolute } from "node:path";
 import type { CodexAppServer } from "../connectors/agent-runtime/codex-app-server.js";
 import { secretLike } from "../conversation/prompt-context.js";
 import type { OperationalStore } from "../persistence/operational-store.js";
+import { commandApprovalActor, commandApprovalCardBody, commandApprovalSummary, legacyApprovalNotice } from "../persistence/approval-records.js";
 import type { ButtonClick, ChatTransport } from "./ports.js";
 
 type Request = { threadId?: string; conversationId?: string };
@@ -24,8 +25,13 @@ type PendingCommand = {
   timer: NodeJS.Timeout;
 };
 
-const approvalLifetimeMs = 15 * 60_000;
-const cardPattern = /^inoai:approval:([0-9a-f-]{36}):(approve|reject)$/;
+export const approvalLifetimeMs = 15 * 60_000;
+export const approvalCardPattern = /^inoai:approval:([0-9a-f-]{36}):(approve|reject)$/;
+// Command credential rules shared by the Codex and local tool previews: a token-style flag with a value,
+// a URL with user info, and a `-u user:password` option.
+export const credentialFlagPattern = /(?:--?[\w-]*(?:token|secret|password|api[_-]?key|authorization))\s+\S+/i;
+export const credentialUrlPattern = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/]+@/i;
+export const credentialUserPattern = /(?:^|\s)(?:-u(?:\s+|=)?|--user(?:\s+|=))\S*:\S*/i;
 const safeKeys = new Set([
   "kind", "threadId", "turnId", "itemId", "startedAtMs", "approvalId", "environmentId", "reason",
   "command", "cwd", "commandActions", "networkApprovalContext", "additionalPermissions",
@@ -53,9 +59,9 @@ function commandPreview(params: unknown): { threadId: string; turnId: string; it
   if (!isAbsolute(exactCwd) || [exactCommand, exactCwd].some((value) =>
     /[`\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value) || secretLike.test(value)
     || /\bsk-[\w-]{8,}\b/i.test(value)
-    || /(?:--?[\w-]*(?:token|secret|password|api[_-]?key|authorization))\s+\S+/i.test(value)
-    || /\b[a-z][a-z0-9+.-]*:\/\/[^\s/]+@/i.test(value)
-    || /(?:^|\s)(?:-u(?:\s+|=)?|--user(?:\s+|=))\S*:\S*/i.test(value))) return;
+    || credentialFlagPattern.test(value)
+    || credentialUrlPattern.test(value)
+    || credentialUserPattern.test(value))) return;
   const text = `Codex requests approval to run this command once.\n\nCommand:\n\`\`\`text\n${exactCommand}\n\`\`\`\nWorking directory:\n\`\`\`text\n${exactCwd}\n\`\`\`\n\nApprove this request only? Expires in 15 minutes.`;
   if (text.length > 1900) return;
   return { threadId: threadId as string, turnId: turnId as string, itemId: itemId as string, text };
@@ -71,7 +77,9 @@ export function permissionSkippedNotice(name: string): string {
   return `${name} skipped some tool calls that need approval and answered without them.${hint}`;
 }
 
-export const legacyApprovalNotice = "A saved Codex approval could not be resumed after restart. This card cannot approve a command. Please make a fresh request.";
+export { legacyApprovalNotice };
+// The Codex-only text used before IP-0010. Older homes may still hold it as an archived agent Message.
+export const previousLegacyApprovalNotice = "A saved Codex approval could not be resumed after restart. This card cannot approve a command. Please make a fresh request.";
 
 const notice = permissionDeclinedNotice("Codex");
 
@@ -126,7 +134,7 @@ export class ApprovalRelay {
   }
 
   async handleClick(click: ButtonClick): Promise<void> {
-    const match = cardPattern.exec(click.customId);
+    const match = approvalCardPattern.exec(click.customId);
     if (!match) { await click.replyEphemeral("Approval card unavailable."); return; }
     const pending = this.pending.get(match[1]!);
     if (!pending || pending.resolving) { await click.replyEphemeral("This approval request is no longer available."); return; }
@@ -175,7 +183,7 @@ export class ApprovalRelay {
     }
     const token = randomUUID();
     const expiresAt = this.now() + approvalLifetimeMs;
-    const approval = await this.database.createCommandApproval(bound.id, token, Math.ceil(expiresAt / 1000));
+    const approval = await this.database.createCommandApproval(bound.id, token, Math.ceil(expiresAt / 1000), commandApprovalActor, commandApprovalSummary);
     const pending: PendingCommand = {
       token, approvalId: approval.id, requestId, threadId: preview.threadId, turnId: preview.turnId,
       itemId: preview.itemId, sessionId: bound.id, workspaceId: bound.workspace_id!,
@@ -197,7 +205,7 @@ export class ApprovalRelay {
       const archived = await this.database.archiveMessage({
         session_id: bound.id, transport: bound.transport, workspace_id: bound.workspace_id,
         external_message_id: cardMessageId, external_author_id: null, user_id: null,
-        direction: "agent", body: "Codex command approval card", reply_to_external_message_id: null,
+        direction: "agent", body: commandApprovalCardBody, reply_to_external_message_id: null,
         in_reply_to_message_id: null, state: "completed",
       }, "transport:discord");
       const linked = archived.message && await this.database.setCommandApprovalCard(approval.id, archived.message.id);
@@ -219,7 +227,7 @@ export class ApprovalRelay {
     let auditSaved = false;
     if (state === "approved") {
       // A missing audit must never authorize execution. The decision row is committed by SQLite before accept is sent.
-      try { auditSaved = await this.database.resolveCommandApproval?.(pending.approvalId, "approved") ?? false; }
+      try { auditSaved = await this.database.resolveCommandApproval?.(pending.approvalId, "approved", commandApprovalActor) ?? false; }
       catch { /* Decline the live request below. */ }
       if (!auditSaved) outcome = "failed";
     }
@@ -234,7 +242,7 @@ export class ApprovalRelay {
         event_type: "approval_response_uncertain", detail: "recorded owner decision; Codex response may not have arrived" }, "runtime:codex").catch(() => {});
     }
     if (state !== "approved" || !auditSaved) {
-      try { auditSaved = await this.database.resolveCommandApproval?.(pending.approvalId, outcome) ?? false; }
+      try { auditSaved = await this.database.resolveCommandApproval?.(pending.approvalId, outcome, commandApprovalActor) ?? false; }
       catch { /* Report the audit failure on the card. */ }
     }
     const result = protocolUncertain ? "Codex approval response is uncertain. Check the local result before making a fresh request."

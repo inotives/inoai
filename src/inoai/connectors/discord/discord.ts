@@ -3,6 +3,7 @@ import type { APIActionRowComponent, APIButtonComponentWithCustomId, ButtonInter
 
 import type { Configuration } from "../../agent-instance/config.js";
 import { KnownDeliveryFailure } from "../../conversation/transport-port.js";
+import { legacyApprovalNotice } from "../../persistence/approval-records.js";
 import type { ConversationTransport, MessageButton } from "../../conversation/transport-port.js";
 import type { ButtonClick, ChatTransport, IncomingMessage, ThreadControl, TransportHealth } from "../../transport/ports.js";
 
@@ -255,7 +256,7 @@ export class DiscordTransport implements ChatTransport {
     if (!channel?.isTextBased()) throw new Error("Discord conversation is not text based");
     const message = await channel.messages.fetch(messageId);
     if (message.author.id !== this.client.user?.id) throw new Error("Cannot edit another bot's approval message");
-    await message.edit({ content: "A saved Codex approval could not be resumed after restart. No action was approved.", components: [] });
+    await message.edit({ content: legacyApprovalNotice, components: [] });
   }
 
   async publishHealth(targetConversationId: string, text: string, workspaceId: string): Promise<string> {

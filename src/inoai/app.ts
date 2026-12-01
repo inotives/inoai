@@ -29,7 +29,7 @@ import { acquireRuntimeHomeLock, bootstrapRuntimeHome, inspectRuntimeHomeLock, r
 import { normalizeDirectoryArgs } from "./agent-instance/direct-directory.js";
 import { runSetup } from "./agent-instance/setup.js";
 import { createChatTransport } from "./connectors/discord/discord.js";
-import type { ChatTransport, IncomingMessage, ThreadControl } from "./transport/ports.js";
+import type { ButtonClick, ChatTransport, IncomingMessage, ThreadControl } from "./transport/ports.js";
 export type { ChatTransport, IncomingMessage, ThreadControl } from "./transport/ports.js";
 import type { OperationalStore } from "./persistence/operational-store.js";
 import { openDatabase, withMaintenanceDatabase } from "./connectors/persistence/sqlite/legacy-database.js";
@@ -145,6 +145,11 @@ export async function start(launchDirectory = process.cwd(), connectDirectory?: 
   }
 }
 
+/** The home's one approval handler: the Codex relay or the local tool relay (one provider per home). */
+export interface ApprovalClickHandler {
+  handleClick(click: ButtonClick): Promise<void>;
+}
+
 export async function startTransport(
   instance: Awaited<ReturnType<typeof start>>,
   onIncomingMessage?: (message: IncomingMessage) => void,
@@ -154,7 +159,7 @@ export async function startTransport(
   operationalStore?: OperationalStore & Partial<TaskOperationsStore>,
   taskRunner?: TaskRunExecutor,
   taskCards?: TaskProposalCards,
-  approvalRelay?: ApprovalRelay,
+  approvalRelay?: ApprovalClickHandler,
   memoryCards?: MemoryProposalCards,
   memoryReview?: { requestCycle(): Promise<MemoryReviewRequest> },
 ): Promise<ChatTransport> {
