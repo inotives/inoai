@@ -189,12 +189,12 @@ test("audit write failure declines instead of accepting a command", async () => 
     const store = createSqliteOperationalStore(database);
     const originalResolve = store.resolveCommandApproval!;
     let failure: "throw" | "false" = "throw";
-    store.resolveCommandApproval = async (id, state) => {
+    store.resolveCommandApproval = async (id, state, actor) => {
       if (state === "approved") {
         if (failure === "throw") throw new Error("audit unavailable");
         return false;
       }
-      return originalResolve(id, state);
+      return originalResolve(id, state, actor);
     };
     const fake = new FakeProcess();
     const server = await CodexAppServer.connect({ spawnProcess: () => fake.child() });

@@ -8,6 +8,11 @@ import { completeMemoryReview, createEvent, createMemory, createMemoryReview, li
 import type { MemoryProposalRecord, MemoryRecord, MemoryReviewRecord, MessageRecord, ReviewProposalDraft, ReviewProposalSkip } from "../connectors/persistence/sqlite/legacy-database.js";
 import { openCodeAuthenticationNotice } from "../connectors/agent-runtime/opencode-runtime.js";
 import { anthropicApiAuthenticationNotice, anthropicApiMaxTokensNotice, anthropicApiRefusalNotice } from "../connectors/agent-runtime/anthropic-api-runtime.js";
+import {
+  openAiCompatibleAuthenticationNotice, openAiCompatibleContextNotice, openAiCompatibleRequestRejectedNotice, openAiCompatibleStopNotices,
+  openAiCompatibleStubs,
+} from "../connectors/agent-runtime/openai-compatible-runtime.js";
+import { localToolApprovalCardBody } from "../persistence/approval-records.js";
 import { secretLike } from "../conversation/prompt-context.js";
 import { runtimeFailureNotice } from "../conversation/runtime-turn.js";
 import type { MemoryReviewCommit, MemoryReviewCommitResult, MemoryReviewSnapshot } from "../persistence/operational-store.js";
@@ -168,6 +173,7 @@ const providerNotices: Array<Pick<AgentRuntime, "displayName" | "loginHint" | "a
   { displayName: "Claude", loginHint: "claude /login" },
   { displayName: "OpenCode", loginHint: "opencode auth login", authenticationNotice: openCodeAuthenticationNotice },
   { displayName: "Anthropic API", loginHint: "ANTHROPIC_API_KEY", authenticationNotice: anthropicApiAuthenticationNotice },
+  { displayName: "OpenAI-compatible API", loginHint: "OPENAI_COMPATIBLE_API_KEY", authenticationNotice: openAiCompatibleAuthenticationNotice },
 ];
 // The body recoverLegacyApprovals (database.ts) gives an old approval prompt.
 const legacyRedactedBody = "Legacy approval request redacted";
@@ -184,6 +190,12 @@ function fixedNotices(runtime: AgentRuntime): Set<string> {
     ...providers.map(({ displayName }) => permissionSkippedNotice(displayName)),
     anthropicApiRefusalNotice,
     anthropicApiMaxTokensNotice,
+    openAiCompatibleAuthenticationNotice,
+    openAiCompatibleRequestRejectedNotice,
+    openAiCompatibleContextNotice,
+    ...openAiCompatibleStopNotices,
+    ...Object.values(openAiCompatibleStubs),
+    localToolApprovalCardBody,
     legacyApprovalNotice,
     previousLegacyApprovalNotice,
     legacyRedactedBody,

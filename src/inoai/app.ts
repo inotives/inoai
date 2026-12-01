@@ -25,6 +25,10 @@ import { OpenCodeRuntime } from "./connectors/agent-runtime/opencode-runtime.js"
 import { checkAnthropicApiModel, createAnthropicApiClient } from "./connectors/agent-runtime/anthropic-api-client.js";
 import type { AnthropicApiClientOptions } from "./connectors/agent-runtime/anthropic-api-client.js";
 import { AnthropicApiRuntime } from "./connectors/agent-runtime/anthropic-api-runtime.js";
+import { checkOpenAICompatibleModel, createOpenAICompatibleClient } from "./connectors/agent-runtime/openai-compatible-client.js";
+import type { OpenAICompatibleClientOptions } from "./connectors/agent-runtime/openai-compatible-client.js";
+import { OpenAICompatibleRuntime } from "./connectors/agent-runtime/openai-compatible-runtime.js";
+import { LocalToolApprovalRelay } from "./transport/local-tool-approval-relay.js";
 import { acquireRuntimeHomeLock, bootstrapRuntimeHome, inspectRuntimeHomeLock, resolveRuntimeHome } from "./agent-instance/runtime-home.js";
 import { normalizeDirectoryArgs } from "./agent-instance/direct-directory.js";
 import { runSetup } from "./agent-instance/setup.js";
@@ -71,7 +75,7 @@ export * from "./skills/skill-execution.js";
 export * from "./conversation/runtime-turn.js";
 export * from "./connectors/discord/discord.js";
 
-// Owner decision D2: only Claude and anthropic-api homes review in V1 (ADR 0030). The wired Codex runtime never enables
+// Owner decision D2: only Claude, anthropic-api, and openai-compatible homes review in V1 (ADR 0030, ADR 0033). The wired Codex runtime never enables
 // its review method, so the Memory Review engine skips Codex homes like OpenCode ones.
 export function createCodexRuntime(server: CodexAppServer): CodexRuntime {
   return new CodexRuntime(server);
@@ -753,8 +757,9 @@ function isSqliteBusyError(error: unknown): boolean {
 }
 
 // Tests may supply a scheduler clock so a wired run never depends on the time of day.
-// Tests may supply `anthropicApiFetch` so an anthropic-api home never calls the real API.
-export type RunDependencies = { heartbeat?: typeof runHeartbeat; heartbeatSetup?: typeof runHeartbeatSetup; launchagent?: typeof manageLaunchAgent; schedulerClock?: SchedulerClock; storeFactory?: (runtimeHome: Awaited<ReturnType<typeof validate>>["runtimeHome"]) => OperationalStore; anthropicApiFetch?: AnthropicApiClientOptions["fetch"] };
+// Tests may supply `anthropicApiFetch` so an anthropic-api home never calls the real API, and `openAiCompatibleFetch`
+// so an openai-compatible home never calls a real endpoint.
+export type RunDependencies = { heartbeat?: typeof runHeartbeat; heartbeatSetup?: typeof runHeartbeatSetup; launchagent?: typeof manageLaunchAgent; schedulerClock?: SchedulerClock; storeFactory?: (runtimeHome: Awaited<ReturnType<typeof validate>>["runtimeHome"]) => OperationalStore; anthropicApiFetch?: AnthropicApiClientOptions["fetch"]; openAiCompatibleFetch?: OpenAICompatibleClientOptions["fetch"] };
 
 // Configuration warnings name the setting only, never its value.
 function printConfigurationWarnings(configuration: Awaited<ReturnType<typeof loadConfiguration>>): void {
@@ -908,7 +913,9 @@ export async function run(args: string[], suppliedTransport?: ChatTransport, sup
     throw error;
   }
   let runtime = suppliedRuntime;
-  let approvalRelay: ApprovalRelay | undefined;
+  // The home's one approval handler: the Codex relay or the local tool relay. Both leave pending rows pending on close (M9).
+  let approvalRelay: (ApprovalClickHandler & { close(): void }) | undefined;
+  let localToolRelay: LocalToolApprovalRelay | undefined;
   // A supplied test runtime, or a failed or unavailable probe, leaves the worker in its safe global mode.
   let probeConcurrency = async () => false;
   try {
@@ -955,9 +962,31 @@ export async function run(args: string[], suppliedTransport?: ChatTransport, sup
           probeConcurrency = async () => true;
           break;
         }
-        case "openai-compatible":
-          // T-0006 wires the runtime. Until then, startup refuses this provider with fixed text.
-          throw new Error("The openai-compatible provider is not yet available");
+        case "openai-compatible": {
+          // History lives in the SQLite store; a store without it cannot run this provider.
+          const store = instance.store;
+          if (!isAgentHistoryStore(store)) throw new Error("The openai-compatible provider needs the SQLite agent history store");
+          const { openAiCompatibleBaseUrl, openAiCompatibleApiKey, openAiCompatibleModel, openAiCompatibleReasoningEffort,
+            openAiCompatibleMaxTokens } = instance.configuration;
+          const client = createOpenAICompatibleClient({ baseUrl: openAiCompatibleBaseUrl!,
+            ...(openAiCompatibleApiKey ? { apiKey: openAiCompatibleApiKey } : {}),
+            ...(supplied.openAiCompatibleFetch ? { fetch: supplied.openAiCompatibleFetch } : {}) });
+          // The model check runs before Discord starts; it fails with fixed text that never quotes the key or a body.
+          await checkOpenAICompatibleModel(client, openAiCompatibleModel!, { signal: startupAbort.signal });
+          const relay = new LocalToolApprovalRelay(store, transport, {
+            workspaceId: instance.configuration.discordGuildId,
+            externalUserId: instance.configuration.discordOwnerUserId,
+          });
+          approvalRelay = localToolRelay = relay;
+          runtime = new OpenAICompatibleRuntime({ client, history: store, approvals: relay, runtimeHomePath: instance.runtimeHome.directory,
+            model: openAiCompatibleModel!, maxTokens: openAiCompatibleMaxTokens!,
+            ...(openAiCompatibleReasoningEffort ? { reasoningEffort: openAiCompatibleReasoningEffort } : {}),
+            // Task-run Sessions are ordinary active Sessions; an ADR 0028 provider switch binds a fresh Agent Session ID.
+            resolveSessionId: async (agentSessionId) => (await store.findSessionByAgentSession("openai-compatible", agentSessionId))?.id });
+          // Turns are independent HTTP requests, so the home runs in per-Session mode, as for anthropic-api.
+          probeConcurrency = async () => true;
+          break;
+        }
       }
     }
   } catch (error) {
@@ -1041,6 +1070,9 @@ export async function run(args: string[], suppliedTransport?: ChatTransport, sup
         await taskCards?.stop();
         await memoryCards?.stop();
         await transport.stop();
+        // M9: close the local tool relay before the worker and Task runner cancel Turns and close the runtime, so a
+        // pending approval row stays pending and startup recovery fails it. Codex keeps its existing order.
+        localToolRelay?.close();
         await taskScheduler.stop();
         // Abort an active review and let it settle before the worker closes the runtime.
         await scheduler.stop();

@@ -74,6 +74,7 @@ export function localToolApprovalCard(preview: ToolApprovalPreview): string | un
 
 export class LocalToolApprovalRelay implements ToolApprovals {
   private readonly pending = new Map<string, PendingTool>();
+  private closed = false;
 
   constructor(
     private readonly database: OperationalStore,
@@ -91,7 +92,8 @@ export class LocalToolApprovalRelay implements ToolApprovals {
   }
 
   private async offer(agentSessionId: string, preview: ToolApprovalPreview, signal: AbortSignal): Promise<ToolApprovalOutcome> {
-    if (signal.aborted) return "failed";
+    // After close (shutdown), no new row or card is created.
+    if (signal.aborted || this.closed) return "failed";
     const text = localToolApprovalCard(preview);
     const { createCommandApproval, setCommandApprovalCard, resolveCommandApproval } = this.database;
     if (text === undefined || !createCommandApproval || !setCommandApprovalCard || !resolveCommandApproval
@@ -101,7 +103,7 @@ export class LocalToolApprovalRelay implements ToolApprovals {
     const owner = await this.database.findUser("discord", this.owner.workspaceId, this.owner.externalUserId);
     if (!bound || !owner || owner.role !== "owner" || bound.user_id !== owner.id || bound.state !== "active"
       || bound.agent_provider !== provider || bound.agent_session_id !== agentSessionId
-      || bound.workspace_id !== this.owner.workspaceId || signal.aborted) return "failed";
+      || bound.workspace_id !== this.owner.workspaceId || signal.aborted || this.closed) return "failed";
 
     const token = randomUUID();
     const expiresAt = this.now() + approvalLifetimeMs;
@@ -125,6 +127,7 @@ export class LocalToolApprovalRelay implements ToolApprovals {
 
   /** Stops timers and answers waiting requests with `failed`. Rows stay `pending`; startup recovery fails them (M9). */
   close(): void {
+    this.closed = true;
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);
       pending.removeAbort();

@@ -252,3 +252,18 @@ test("close leaves the row pending and restart recovery fails it with the fixed 
     assert.deepEqual(stale.replies, ["This approval request is no longer available."]);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test("after close, a new request fails at once with no row and no card", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "inoai-local-approval-closed-"));
+  try {
+    const { database } = await setup(directory);
+    const discord = new FakeDiscord();
+    const relay = new LocalToolApprovalRelay(createSqliteOperationalStore(database), discord.transport(), owner);
+    try {
+      relay.close();
+      assert.equal(await relay.request("oc-session-1", { kind: "edit", path: "notes.txt", diff }, new AbortController().signal), "failed");
+      assert.deepEqual(states(database), []);
+      assert.equal(discord.cards.length, 0);
+    } finally { database.close(); }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

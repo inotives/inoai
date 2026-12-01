@@ -178,3 +178,42 @@ test("a failed usage write does not change completed or failed outcomes", async 
     assert.deepEqual(usageDetails(database, sessionId), []);
   });
 });
+
+test("every retry attempt gets the Turn's tool policy, chat by default", async () => {
+  await withSession(async (database, sessionId) => {
+    const seen: unknown[] = [];
+    const runtime: AgentRuntime & { attempts: number } = {
+      ...fakeRuntime(async function* () {}),
+      runTurn(_id, _prompt, options) {
+        seen.push(options);
+        const attempt = ++this.attempts;
+        return (async function* (): AsyncGenerator<RuntimeEvent> {
+          if (attempt < 3) throw new RuntimeFailure("pre_start", true);
+          yield { type: "answer", text: "done" };
+        })();
+      },
+    };
+    const outcome = await runRuntimeTurn(sqliteStore(database), runtime, sessionId, "thread", "question");
+    assert.deepEqual(outcome, { state: "completed", answer: "done", attempts: 3, replaySafe: false });
+    assert.deepEqual(seen, [{ toolPolicy: { mode: "chat" } }, { toolPolicy: { mode: "chat" } }, { toolPolicy: { mode: "chat" } }]);
+    seen.length = 0;
+    runtime.attempts = 0;
+    const policy = { mode: "task", writeRoot: "/tmp/out" } as const;
+    await runRuntimeTurn(sqliteStore(database), runtime, sessionId, "thread", "question", undefined, null, undefined, { toolPolicy: policy });
+    assert.deepEqual(seen, [{ toolPolicy: policy }, { toolPolicy: policy }, { toolPolicy: policy }]);
+  });
+});
+
+test("tool denials from the answered attempt reach the outcome; a runtime notice is marked as its own", async () => {
+  await withSession(async (database, sessionId) => {
+    const denied = fakeRuntime(async function* () {
+      yield { type: "tool_denials", count: 2 };
+      yield { type: "answer", text: "done" };
+    });
+    assert.deepEqual(await runRuntimeTurn(sqliteStore(database), denied, sessionId, "thread", "question"),
+      { state: "completed", answer: "done", attempts: 1, replaySafe: false, toolDenials: 2 });
+    const rejected = fakeRuntime(async function* () { throw new RuntimeFailure("pre_start", false, "Fixed runtime notice."); });
+    assert.deepEqual(await runRuntimeTurn(sqliteStore(database), rejected, sessionId, "thread", "question"),
+      { state: "failed", reason: "pre_start", notice: "Fixed runtime notice.", attempts: 1, replaySafe: false, runtimeNotice: true });
+  });
+});

@@ -7,7 +7,8 @@ import type { Configuration } from "../../../agent-instance/config.js";
 import type { AgentHistoryEntry, AgentHistoryRow, AgentHistorySession } from "../../../agent-runtime/ports.js";
 import { inspectRuntimeHomeLock, resolveRuntimeHome, type RuntimeHome } from "../../../agent-instance/runtime-home.js";
 import { nextRunAt, taskSpecFromRow, toTaskColumns, type TaskColumns, type TaskSpec } from "../../../tasks/schedule.js";
-import { commandApprovalActor, commandApprovalSummary, knownApprovalCardBodies, knownApprovalSummaries } from "../../../persistence/approval-records.js";
+import { commandApprovalSummary, knownApprovalCardBodies, knownApprovalSummaries } from "../../../persistence/approval-records.js";
+import type { ApprovalSummary } from "../../../persistence/approval-records.js";
 
 export const databaseBusyTimeoutMs = 5_000;
 
@@ -652,7 +653,7 @@ export type ApprovalRecord = AuditColumns & {
 export { commandApprovalSummary };
 
 /** `summary` must be one of the fixed `knownApprovalSummaries`; it never holds a preview. */
-export function createCommandApproval(database: DatabaseSync, sessionId: number, runtimeApprovalId: string, expiresAt: number, actor: string, summary: string): ApprovalRecord {
+export function createCommandApproval(database: DatabaseSync, sessionId: number, runtimeApprovalId: string, expiresAt: number, actor: string, summary: ApprovalSummary): ApprovalRecord {
   const result = database.prepare(`INSERT INTO approvals (session_id, runtime_approval_id, summary, expires_at, created_by, updated_by)
     VALUES (?, ?, ?, ?, ?, ?)`).run(sessionId, runtimeApprovalId, summary, expiresAt, actor, actor);
   return activeRow<ApprovalRecord>(database, "SELECT * FROM approvals WHERE id = ? AND deleted_at IS NULL", Number(result.lastInsertRowid))!;
@@ -663,7 +664,7 @@ export function setCommandApprovalCard(database: DatabaseSync, approvalId: numbe
     WHERE id = ? AND state = 'pending' AND request_message_id IS NULL AND deleted_at IS NULL`).run(messageId, approvalId).changes === 1;
 }
 
-export function resolveCommandApproval(database: DatabaseSync, approvalId: number, state: "approved" | "rejected" | "expired" | "failed", actor: string = commandApprovalActor): boolean {
+export function resolveCommandApproval(database: DatabaseSync, approvalId: number, state: "approved" | "rejected" | "expired" | "failed", actor: string): boolean {
   return database.prepare(`UPDATE approvals SET state = ?, updated_at = unixepoch(), updated_by = ?
     WHERE id = ? AND state = 'pending' AND deleted_at IS NULL`).run(state, actor, approvalId).changes === 1;
 }
@@ -1598,7 +1599,7 @@ export function latestConnectionStatuses(database: DatabaseSync, names: string[]
   return statuses;
 }
 
-export function failApproval(database: DatabaseSync, id: number, actor: string = commandApprovalActor): void {
+export function failApproval(database: DatabaseSync, id: number, actor: string): void {
   database.prepare(`UPDATE approvals SET state = 'failed', updated_at = unixepoch(), updated_by = ?
     WHERE id = ? AND state = 'pending' AND deleted_at IS NULL`).run(actor, id);
 }

@@ -20,8 +20,10 @@ import type { ConnectionStatusReport, PreparedConnections } from "../connections
 
 const failureNotice = "I couldn't complete that turn safely. Please check the local archive before sending a new request.";
 const uncertainNotice = "I can't confirm whether that turn completed. I won't replay it automatically. Please check the local archive.";
+/** Posted once after an answer when the runtime reported refused, rejected, or expired tool calls. Names no tool or path. */
+export const toolDenialNote = "Some tool actions were not run (refused, rejected, or expired). The answer was written without them.";
 // Fixed texts archived as agent Messages; Memory Reviews exclude them from the reviewed transcript.
-export const fixedTurnNotices: readonly string[] = [failureNotice, uncertainNotice];
+export const fixedTurnNotices: readonly string[] = [failureNotice, uncertainNotice, toolDenialNote];
 const providerNoticeKinds = new Set<RuntimeFailureKind>(["authentication", "usage", "session_missing", "context_exhausted"]);
 // A fixed map keeps an arbitrary stored provider value out of the notice text.
 const providerNames: Record<string, string> = { codex: "a Codex", claude: "a Claude", opencode: "an OpenCode", "anthropic-api": "an Anthropic API", "openai-compatible": "an OpenAI-compatible API" };
@@ -225,8 +227,9 @@ export class ConversationWorker {
       const tasks = await this.chatTaskList(session, message);
       if (tasks) prompt += `\n\n${taskBlockInstruction(tasks, this.chatTasks!.ownerTimeZone, this.now())}`;
       const selected = selectEnabledSkill(await buildEnabledSkillIndex(this.home), { prompt: message.body });
-      // The anthropic-api runtime has no shell or files, so it gets the SKILL.md text but no scripts or execution policy.
-      const runsScripts = this.agentProvider !== "anthropic-api";
+      // The API runtimes get the SKILL.md text but no scripts or execution policy: anthropic-api has no shell or files,
+      // and an openai-compatible home cannot read skill folders inside the protected runtime home.
+      const runsScripts = this.agentProvider !== "anthropic-api" && this.agentProvider !== "openai-compatible";
       const skillInstructions = selected ? await loadSelectedSkill(this.home, { skillId: selected.id, executionPolicy: runsScripts }) : undefined;
       if (selected && skillInstructions) {
         prompt += skillInstructions;
@@ -250,7 +253,8 @@ export class ConversationWorker {
       await recordTurnRole(this.database, session.id, role, "conversation-worker");
       startedConnections = connections;
       const outcome = await runRuntimeTurn(this.database, this.runtime, session.id, agentSessionId, prompt, undefined, message.id, cancellation.signal,
-        connections ? { connections: connections.turn, onConnectionStatus: (report) => { connectionReport = report; } } : undefined);
+        { toolPolicy: { mode: "chat" },
+          ...(connections ? { connections: connections.turn, onConnectionStatus: (report) => { connectionReport = report; } } : {}) });
       if (cancellation.signal.aborted) {
         await this.database.failProcessingMessage(message.id, "Cancelled by owner", "user:owner");
         return;
@@ -258,11 +262,13 @@ export class ConversationWorker {
       if (outcome.state === "completed") {
         const extracted = extractTaskBlock(outcome.answer ?? "");
         const connectionNote = connectionFailureNote(connectionReport);
+        // The denial note is its own Message after the answer, so its order is fixed and Memory Review can skip it.
+        const denialNote = outcome.toolDenials ? [toolDenialNote] : [];
         if (extracted.found) {
-          await this.archiveWithTaskBlock(session, message, extracted, tasks, connectionNote);
+          await this.archiveWithTaskBlock(session, message, extracted, tasks, connectionNote, denialNote);
         } else if (outcome.answer?.trim()) {
           await this.database.archiveResponseChunks(message.id,
-            splitFinalAnswer(connectionNote ? `${outcome.answer}\n\n${connectionNote}` : outcome.answer), "conversation-worker");
+            [...splitFinalAnswer(connectionNote ? `${outcome.answer}\n\n${connectionNote}` : outcome.answer), ...denialNote], "conversation-worker");
         } else if (await this.database.failProcessingMessage(message.id, "Runtime returned no final answer", "conversation-worker")) {
           await this.database.createEvent({ session_id: session.id, message_id: message.id,
             event_type: "turn_failed", detail: "reason=empty_answer" }, "conversation-worker");
@@ -273,8 +279,10 @@ export class ConversationWorker {
         if (!await this.database.failProcessingMessage(message.id, `Runtime ${outcome.reason}; replay_safe=${outcome.replaySafe}`, "conversation-worker")) return;
         await this.database.createEvent({ session_id: session.id, message_id: message.id,
           event_type: "turn_failed", detail: `reason=${outcome.reason}; attempts=${outcome.attempts}` }, "conversation-worker");
-        // Only these kinds carry fixed provider-worded guidance the owner can act on; the rest stay generic.
-        await this.database.archiveFailureNotice(message.id, providerNoticeKinds.has(outcome.reason) ? outcome.notice
+        // Only these kinds carry fixed provider-worded guidance the owner can act on; the rest stay generic. A runtime's
+        // own fixed `pre_start` notice (such as a rejected request) is shown too.
+        const showNotice = providerNoticeKinds.has(outcome.reason) || (outcome.reason === "pre_start" && outcome.runtimeNotice === true);
+        await this.database.archiveFailureNotice(message.id, showNotice ? outcome.notice
           : outcome.reason === "uncertain" || outcome.reason === "timed_out" ? uncertainNotice : failureNotice);
       }
     } catch (error) {
@@ -339,7 +347,8 @@ export class ConversationWorker {
 
   // The raw block never reaches the archive or Discord. A block-only answer archives only its note, or nothing.
   private async archiveWithTaskBlock(session: SessionRecord, message: MessageRecord,
-    extracted: ReturnType<typeof extractTaskBlock> & { found: true }, tasks: TaskRecord[] | undefined, connectionNote?: string): Promise<void> {
+    extracted: ReturnType<typeof extractTaskBlock> & { found: true }, tasks: TaskRecord[] | undefined, connectionNote?: string,
+    denialNote: string[] = []): Promise<void> {
     let note: string | undefined;
     let proposal: TaskProposalRecord | undefined;
     if (tasks && this.chatTasks) {
@@ -365,7 +374,7 @@ export class ConversationWorker {
     }
     const notes = [note, connectionNote].filter((item): item is string => item !== undefined).join("\n\n") || undefined;
     const text = notes ? (extracted.answer ? `${extracted.answer}\n\n${notes}` : notes) : extracted.answer;
-    const archived = await this.database.archiveResponseChunks(message.id, text ? splitFinalAnswer(text) : [], "conversation-worker");
+    const archived = await this.database.archiveResponseChunks(message.id, [...(text ? splitFinalAnswer(text) : []), ...denialNote], "conversation-worker");
     if (!proposal) return;
     if (!archived) {
       // A reset ended the turn after the proposal was stored; its card is never posted.

@@ -8,7 +8,12 @@ import { RuntimeFailure } from "../../agent-runtime/ports.js";
 import type { AgentRuntime, RuntimeFailureKind } from "../../agent-runtime/ports.js";
 import { permissionDeclinedNotice, permissionSkippedNotice } from "../../transport/approval-relay.js";
 import { ClaudeRuntime } from "../../connectors/agent-runtime/claude-runtime.js";
-import { fixedTurnNotices, providerMismatchNotice } from "../../conversation/conversation-worker.js";
+import { fixedTurnNotices, providerMismatchNotice, toolDenialNote } from "../../conversation/conversation-worker.js";
+import {
+  OpenAICompatibleRuntime, openAiCompatibleAuthenticationNotice, openAiCompatibleContextNotice, openAiCompatibleRequestRejectedNotice,
+  openAiCompatibleStopNotices, openAiCompatibleStubs,
+} from "../../connectors/agent-runtime/openai-compatible-runtime.js";
+import { legacyApprovalNotice, localToolApprovalCardBody } from "../../persistence/approval-records.js";
 import { archiveMessage, completeMemoryReview, confirmMemoryProposal, createMemory, createMemoryProposal, createMemoryReview, createSession, listEvents, listMemories, messagesForMemoryReview, openDatabase, rejectMemoryProposal, upsertUser } from "../../connectors/persistence/sqlite/legacy-database.js";
 import { createSqliteOperationalStore } from "../../connectors/persistence/sqlite/operational-store.js";
 import type { MemoryRecord, MemoryReviewRecord, MessageRecord } from "../../connectors/persistence/sqlite/legacy-database.js";
@@ -582,6 +587,34 @@ test("every provider's fixed notices and the legacy redaction body are excluded,
     ];
     assert(notices.includes(new OpenCodeRuntime({ executable: missing }).authenticationNotice!));
     for (const notice of notices) add("agent", notice);
+    const { runtime, prompts } = fakeRuntime(script(fenced({ recap: "r", actions: [] })));
+    assert.deepEqual(await reviewSession(database, runtime, session.id, { maxChars: 20_000 }), { state: "empty" });
+    assert.equal(prompts.length, 0);
+  });
+});
+
+test("the openai-compatible fixed texts are excluded on any home, whatever the current runtime", async () => {
+  await withArchive(async ({ database, session, add }) => {
+    const kinds: RuntimeFailureKind[] = ["authentication", "usage", "pre_start", "timed_out", "cancelled", "uncertain", "session_missing", "context_exhausted"];
+    const identity = new OpenAICompatibleRuntime({ client: { streamChat: () => { throw new Error("unused"); } },
+      history: {} as never, resolveSessionId: async () => undefined, approvals: { request: async () => "failed" },
+      runtimeHomePath: tmpdir(), model: "m", maxTokens: 1 });
+    const notices = [
+      ...kinds.map((kind) => runtimeFailureNotice(kind, identity)),
+      ...["codex", "claude", "opencode", "anthropic-api", "openai-compatible", "other"].map((stored) => providerMismatchNotice(stored, identity.displayName)),
+      providerMismatchNotice("openai-compatible", "Codex"),
+      openAiCompatibleAuthenticationNotice,
+      openAiCompatibleRequestRejectedNotice,
+      openAiCompatibleContextNotice,
+      ...openAiCompatibleStopNotices,
+      ...Object.values(openAiCompatibleStubs),
+      toolDenialNote,
+      localToolApprovalCardBody,
+      legacyApprovalNotice,
+    ];
+    assert.equal(notices.includes("Some tool actions were not run (refused, rejected, or expired). The answer was written without them."), true);
+    for (const notice of notices) add("agent", notice);
+    // The current runtime is Claude, so the openai-compatible texts must come from the fixed lists, not the runtime.
     const { runtime, prompts } = fakeRuntime(script(fenced({ recap: "r", actions: [] })));
     assert.deepEqual(await reviewSession(database, runtime, session.id, { maxChars: 20_000 }), { state: "empty" });
     assert.equal(prompts.length, 0);

@@ -665,7 +665,7 @@ test("live maintenance works after resolved approvals of both kinds and waits wh
     const kinds = [
       { provider: "codex", actor: "runtime:codex", summary: "Codex command approval (preview shown only in Discord)", body: "Codex command approval card" },
       { provider: "openai-compatible", actor: "runtime:openai-compatible", summary: "Local tool approval (preview shown only in Discord)", body: "Local tool approval card" },
-    ];
+    ] as const;
     for (const [index, kind] of kinds.entries()) {
       const session = await store.createSession({
         user_id: instance.owner.id, transport: "discord", workspace_id: instance.configuration.discordGuildId,

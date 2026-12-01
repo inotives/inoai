@@ -5,7 +5,7 @@ import { appendFile, mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { ButtonStyle, ChannelType, ComponentType, Events, MessageFlags } from "discord.js";
 import type { Client } from "discord.js";
 
@@ -1268,6 +1268,192 @@ test("anthropic-api startup checks the model, answers a Turn with stored history
   } finally {
     process.chdir(previousDirectory);
     process.exitCode = previousExitCode;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+// A fake OpenAI-compatible endpoint: `GET /models`, then one streamed reply per chat request. A user message asks for
+// one `write_file` call; a tool result gets a text answer.
+function fakeOpenAiCompatible(options: { modelsStatus?: number; models?: string[] } = {}) {
+  const requests: string[] = [];
+  const bodies: Array<{ messages: Array<{ role: string; content?: unknown }>; tools?: unknown }> = [];
+  const data = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
+  const fetch = async (input: string, init: RequestInit): Promise<Response> => {
+    const url = new URL(input);
+    requests.push(`${init.method ?? "GET"} ${url.pathname}`);
+    if (url.pathname.endsWith("/models")) {
+      if (options.modelsStatus) return new Response("SENTINEL-OPENAI-BODY", { status: options.modelsStatus });
+      return new Response(JSON.stringify({ object: "list", data: (options.models ?? ["test/model"]).map((id) => ({ id, object: "model" })) }),
+        { status: 200, headers: { "content-type": "application/json" } });
+    }
+    const body = JSON.parse(String(init.body)) as typeof bodies[number];
+    bodies.push(body);
+    const last = body.messages.at(-1)!;
+    const events = last.role === "tool"
+      ? [data({ choices: [{ index: 0, delta: { role: "assistant", content: "openai answer" } }] }),
+        data({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })]
+      : [data({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: `call-${bodies.length}`, type: "function",
+          function: { name: "write_file", arguments: JSON.stringify({ path: "note.txt", content: "hello\n" }) } }] } }] }),
+        data({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] })];
+    events.push(data({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } }), "data: [DONE]\n\n");
+    return new Response(events.join(""), { status: 200, headers: { "content-type": "text/event-stream" } });
+  };
+  return { requests, bodies, fetch };
+}
+
+const openAiEnv = (key: string) => `${validEnv.replace("AGENT_PROVIDER=codex", "AGENT_PROVIDER=openai-compatible")}
+OPENAI_COMPATIBLE_BASE_URL=http://127.0.0.1:9/v1
+OPENAI_COMPATIBLE_API_KEY=${key}
+OPENAI_COMPATIBLE_MODEL=test/model
+`;
+
+function channelMessage(id: string) {
+  return {
+    guildId: "guild", channelId: "channel", id, author: { id: "owner", bot: false }, content: "<@inoai> write a note",
+    channel: { isThread: () => false }, reference: null,
+    mentions: { parsedUsers: new Map([["inoai", { id: "inoai", bot: true }]]) },
+  };
+}
+
+// The approval cards in `fake.sent`, with the message ID the fake thread returned for each.
+function approvalCards(fake: FakeClient): Array<{ messageId: string; token: string; content: string }> {
+  return fake.sent.flatMap((sent, index) => {
+    const card = sent as { content?: string; components?: Array<{ components: Array<{ custom_id: string }> }> };
+    const match = card.components?.[0]?.components.map((button) => /^inoai:approval:([^:]+):reject$/.exec(button.custom_id)).find(Boolean);
+    return match ? [{ messageId: `sent-${index + 1}`, token: match[1]!, content: card.content ?? "" }] : [];
+  });
+}
+
+test("openai-compatible startup checks the model, routes an approval click to the local tool relay, posts the denial note, and leaves an open approval pending on shutdown", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "inoai-openai-compatible-run-"));
+  const previousDirectory = process.cwd();
+  const previousExitCode = process.exitCode;
+  const key = "sk-SENTINEL-OPENAI-APP-KEY";
+  const logged: unknown[] = [];
+  const [originalLog, originalError, originalWarn] = [console.log, console.error, console.warn];
+  try {
+    const home = await bootstrapRuntimeHome(directory);
+    await writeFile(home.envFile, openAiEnv(key));
+    process.chdir(directory);
+    const api = fakeOpenAiCompatible();
+    const fake = new FakeClient();
+    let loginRequests = -1;
+    const login = fake.login.bind(fake);
+    fake.login = async () => { loginRequests = api.requests.length; return login(); };
+    const dependencies = { ...beforeReviewTime, openAiCompatibleFetch: api.fetch,
+      storeFactory: (runtimeHome: Awaited<ReturnType<typeof start>>["runtimeHome"]) => createSqliteOperationalStore(openDatabase(runtimeHome)) };
+    const replies: unknown[] = [];
+    console.log = (...args: unknown[]) => { logged.push(args); };
+    console.error = (...args: unknown[]) => { logged.push(args); };
+    console.warn = (...args: unknown[]) => { logged.push(args); };
+    try {
+      await run([], new DiscordTransport("token", fake as unknown as Client), undefined, dependencies);
+      // First Turn: the owner rejects the write on its card, so the answer comes with the denial note.
+      fake.emit(Events.MessageCreate, channelMessage("request-1"));
+      await until(() => approvalCards(fake).length === 1);
+      const [first] = approvalCards(fake);
+      assert.match(first!.content, /note\.txt/);
+      await until(() => {
+        if (!replies.some((reply) => (reply as { update?: unknown }).update)) {
+          fake.emit(Events.InteractionCreate, { ...buttonInteraction(`inoai:approval:${first!.token}:reject`, replies),
+            channelId: "thread", message: { id: first!.messageId } });
+        }
+        return JSON.stringify(fake.sent).includes("The answer was written without them.");
+      });
+      // Second Turn in a new thread: its card is still open when shutdown starts.
+      fake.emit(Events.MessageCreate, channelMessage("request-2"));
+      await until(() => approvalCards(fake).length === 2);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      process.emit("SIGTERM");
+      await until(() => !existsSync(home.lockFile));
+      await until(() => process.exitCode === 0);
+    } finally {
+      [console.log, console.error, console.warn] = [originalLog, originalError, originalWarn];
+    }
+    // The model check ran before Discord started.
+    assert.equal(loginRequests, 1);
+    assert.equal(api.requests[0], "GET /v1/models");
+    // Chat Turns get the chat tool set, and the click reached the new relay.
+    assert(Array.isArray(api.bodies[0]!.tools));
+    assert.equal(replies.some((reply) => JSON.stringify(reply).includes("Local tool action rejected. No action was run.")), true);
+    const texts = fake.sent.map((sent) => typeof sent === "string" ? sent : (sent as { content?: string }).content ?? "");
+    const answerIndex = texts.indexOf("openai answer");
+    const note = "Some tool actions were not run (refused, rejected, or expired). The answer was written without them.";
+    assert(answerIndex >= 0);
+    assert.equal(texts.indexOf(note), answerIndex + 1);
+    assert.equal(texts.filter((text) => text === note).length, 1);
+    assert.equal(await stat(join(directory, "note.txt")).then(() => true, () => false), false);
+    assert.match(JSON.stringify(logged), /OpenAI-compatible API cross-session concurrency: enabled/);
+    assert.equal(JSON.stringify([logged, fake.sent, replies]).includes(key), false);
+    // M9: the open approval stays pending after shutdown; startup recovery fails it later. A plain read-only connection
+    // is used, because `openDatabase` runs that recovery.
+    const database = new DatabaseSync(home.databaseFile, { readOnly: true });
+    try {
+      const rows = database.prepare("SELECT state, summary, created_by FROM approvals ORDER BY id").all();
+      assert.deepEqual(rows.map((row) => ({ ...row })), [
+        { state: "rejected", summary: "Local tool approval (preview shown only in Discord)", created_by: "runtime:openai-compatible" },
+        { state: "pending", summary: "Local tool approval (preview shown only in Discord)", created_by: "runtime:openai-compatible" },
+      ]);
+      const dump = JSON.stringify(["events", "messages", "approvals", "agent_history", "agent_history_sessions"].map((table) =>
+        database.prepare(`SELECT * FROM ${table}`).all()));
+      assert.equal(dump.includes(key), false);
+    } finally { database.close(); }
+  } finally {
+    process.chdir(previousDirectory);
+    process.exitCode = previousExitCode;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("openai-compatible startup fails with fixed text on a rejected key or a missing model, before Discord starts", async () => {
+  const cases = [
+    { options: { modelsStatus: 401 }, message: "OpenAI-compatible model check failed: OPENAI_COMPATIBLE_API_KEY was rejected" },
+    { options: { models: ["other/model"] }, message: "OpenAI-compatible model check failed: the endpoint does not list OPENAI_COMPATIBLE_MODEL" },
+  ];
+  for (const { options, message } of cases) {
+    const directory = await mkdtemp(join(tmpdir(), "inoai-openai-compatible-check-"));
+    const previousDirectory = process.cwd();
+    const key = "sk-SENTINEL-OPENAI-CHECK-KEY";
+    try {
+      const home = await bootstrapRuntimeHome(directory);
+      await writeFile(home.envFile, openAiEnv(key));
+      process.chdir(directory);
+      const api = fakeOpenAiCompatible(options);
+      const fake = new FakeClient();
+      let logins = 0;
+      fake.login = async () => { logins++; return "connected"; };
+      await assert.rejects(run([], new DiscordTransport("token", fake as unknown as Client), undefined, { ...beforeReviewTime,
+        openAiCompatibleFetch: api.fetch, storeFactory: (runtimeHome) => createSqliteOperationalStore(openDatabase(runtimeHome)) }),
+      (error: Error) => {
+        assert.equal(error.message, message);
+        assert.equal(error.message.includes(key) || error.message.includes("SENTINEL-OPENAI-BODY"), false);
+        return true;
+      });
+      assert.equal(logins, 0);
+      assert.deepEqual(api.requests, ["GET /v1/models"]);
+      assert.equal(existsSync(home.lockFile), false);
+    } finally {
+      process.chdir(previousDirectory);
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+});
+
+test("openai-compatible startup refuses a store without SQLite agent history", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "inoai-openai-compatible-store-"));
+  const previousDirectory = process.cwd();
+  try {
+    const home = await bootstrapRuntimeHome(directory);
+    await writeFile(home.envFile, openAiEnv("sk-SENTINEL-OPENAI-STORE-KEY"));
+    process.chdir(directory);
+    const api = fakeOpenAiCompatible();
+    await assert.rejects(run([], new DiscordTransport("token", new FakeClient() as unknown as Client), undefined,
+      { ...beforeReviewTime, openAiCompatibleFetch: api.fetch }),
+    { message: "The openai-compatible provider needs the SQLite agent history store" });
+    assert.deepEqual(api.requests, []);
+    assert.equal(existsSync(home.lockFile), false);
+  } finally {
+    process.chdir(previousDirectory);
     await rm(directory, { recursive: true, force: true });
   }
 });

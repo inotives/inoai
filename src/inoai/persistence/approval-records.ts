@@ -10,6 +10,8 @@ export const localToolApprovalCardBody = "Local tool approval card";
 export const localToolApprovalActor = "runtime:openai-compatible";
 
 export const knownApprovalSummaries = [commandApprovalSummary, localToolApprovalSummary] as const;
+/** One of the fixed approval summaries. The `approvals` table never holds a preview. */
+export type ApprovalSummary = typeof knownApprovalSummaries[number];
 export const knownApprovalCardBodies = [commandApprovalCardBody, localToolApprovalCardBody] as const;
 
 // Posted for any approval row that startup recovery failed, for every provider. Discord also edits the old card to this text.

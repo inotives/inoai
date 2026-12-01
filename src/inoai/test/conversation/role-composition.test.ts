@@ -17,7 +17,7 @@ import { loadRole, renderRoleBlock } from "../../roles/role-file.js";
 import { loadAgentProfileWithSkills } from "../../skills/skill-loader.js";
 import { useFixtureRoles } from "../roles/role-fixtures.js";
 
-const providers = ["codex", "claude", "opencode", "anthropic-api"] as const;
+const providers = ["codex", "claude", "opencode", "anthropic-api", "openai-compatible"] as const;
 type Provider = typeof providers[number];
 type Call = { kind: "create" | "resume" | "turn"; id: string; text: string };
 

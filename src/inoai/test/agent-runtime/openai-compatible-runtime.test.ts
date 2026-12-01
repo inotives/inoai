@@ -589,7 +589,7 @@ test("the request-rejected notice reaches the Turn outcome through runRuntimeTur
   };
   try {
     const outcome = await runRuntimeTurn(database, s.runtime, 1, s.sessionId, "go");
-    assert.deepEqual(outcome, { state: "failed", reason: "pre_start", notice: openAiCompatibleRequestRejectedNotice, attempts: 1, replaySafe: false });
+    assert.deepEqual(outcome, { state: "failed", reason: "pre_start", notice: openAiCompatibleRequestRejectedNotice, attempts: 1, replaySafe: false, runtimeNotice: true });
     assert(!events.join("\n").includes(sentinel));
   } finally { await s.f.cleanup(); }
 });
