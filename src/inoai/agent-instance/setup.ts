@@ -3,7 +3,8 @@ import { access, mkdir, realpath, stat, writeFile } from "node:fs/promises";
 import { delimiter, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
-import { defaultAnthropicApiModel, validateConfiguration } from "./config.js";
+import { defaultAnthropicApiModel, defaultOpenAiCompatibleBaseUrl, defaultOpenAiCompatibleMaxTokens, isLoopbackBaseUrl,
+  validateConfiguration, validateOpenAiCompatibleBaseUrl } from "./config.js";
 import { defaultAgentProfile } from "./profile.js";
 
 type Ask = (prompt: string, secret?: boolean) => Promise<string>;
@@ -30,13 +31,27 @@ export async function createAgent(ask: Ask, available = providerAvailable): Prom
   const project = await realpath(resolve(projectInput));
   if (/[\r\n]/.test(project)) throw new Error("Agent working folder must not contain a newline");
   if (!(await stat(project)).isDirectory()) throw new Error("Agent working folder must be a directory");
-  const provider = (await ask("Coding agent (codex, claude, opencode, anthropic-api): ")).trim();
-  if (!["codex", "claude", "opencode", "anthropic-api"].includes(provider)) throw new Error("Choose codex, claude, opencode, or anthropic-api");
-  // anthropic-api has no CLI to find; its key is written only to the new home's .env and never printed.
+  const provider = (await ask("Coding agent (codex, claude, opencode, anthropic-api, openai-compatible): ")).trim();
+  if (!["codex", "claude", "opencode", "anthropic-api", "openai-compatible"].includes(provider)) {
+    throw new Error("Choose codex, claude, opencode, anthropic-api, or openai-compatible");
+  }
+  // The API providers have no CLI to find; their keys are written only to the new home's .env and never printed.
   let apiKey: string | undefined;
+  let openAiCompatible: Record<string, string> | undefined;
   if (provider === "anthropic-api") {
     apiKey = (await ask("Anthropic API key (hidden): ", true)).trim();
     if (!apiKey || /\s/.test(apiKey)) throw new Error("Enter a valid Anthropic API key without whitespace");
+  } else if (provider === "openai-compatible") {
+    const baseUrl = validateOpenAiCompatibleBaseUrl((await ask(`OpenAI-compatible base URL (Enter for ${defaultOpenAiCompatibleBaseUrl}): `)).trim());
+    const key = (await ask("OpenAI-compatible API key (hidden; Enter only for a loopback URL): ", true)).trim();
+    if (/\s/.test(key)) throw new Error("Enter a valid OpenAI-compatible API key without whitespace");
+    if (!key && !isLoopbackBaseUrl(baseUrl)) throw new Error("An OpenAI-compatible API key is required unless the base URL is a loopback URL");
+    const model = (await ask("OpenAI-compatible model ID: ")).trim();
+    if (!model || /\s/.test(model)) throw new Error("Enter a model ID without whitespace");
+    const maxTokens = (await ask(`Max tokens (Enter for ${defaultOpenAiCompatibleMaxTokens}): `)).trim() || String(defaultOpenAiCompatibleMaxTokens);
+    if (!/^[1-9]\d*$/.test(maxTokens) || !Number.isSafeInteger(Number(maxTokens))) throw new Error("Max tokens must be a positive integer");
+    openAiCompatible = { OPENAI_COMPATIBLE_BASE_URL: baseUrl, ...(key ? { OPENAI_COMPATIBLE_API_KEY: key } : {}),
+      OPENAI_COMPATIBLE_MODEL: model, OPENAI_COMPATIBLE_MAX_TOKENS: maxTokens };
   } else if (!(await available(provider))) throw new Error(`${provider} was not found on PATH. Install and sign in to ${provider}, then run setup again.`);
   const token = (await ask("Discord bot token (hidden): ", true)).trim();
   if (!/^[A-Za-z0-9._-]+$/.test(token)) throw new Error("Enter a valid Discord bot token without whitespace");
@@ -50,6 +65,7 @@ export async function createAgent(ask: Ask, available = providerAvailable): Prom
     AGENT_INSTANCE_ID: `agent-${name}`, PROJECT_DIRECTORY: project,
     MEMORY_REVIEW_TIME: "06:00", MEMORY_REVIEW_MAX_CHARS: "20000",
     ...(apiKey ? { ANTHROPIC_API_KEY: apiKey, ANTHROPIC_API_MODEL: defaultAnthropicApiModel } : {}),
+    ...openAiCompatible,
   };
   validateConfiguration(values);
   try { await mkdir(folder, { mode: 0o700 }); }

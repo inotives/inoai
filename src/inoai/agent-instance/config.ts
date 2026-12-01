@@ -21,6 +21,35 @@ export type AnthropicApiEffort = (typeof anthropicApiEfforts)[number];
 const anthropicApiSettings = ["ANTHROPIC_API_KEY", "ANTHROPIC_API_MODEL", "ANTHROPIC_API_EFFORT"] as const;
 export const defaultAnthropicApiModel = "claude-opus-5-5";
 
+const openAiCompatibleEfforts = ["low", "medium", "high"] as const;
+export type OpenAiCompatibleReasoningEffort = (typeof openAiCompatibleEfforts)[number];
+// Settings that only an openai-compatible home reads. Other homes ignore them with a warning (IP-0010 D5).
+const openAiCompatibleSettings = ["OPENAI_COMPATIBLE_BASE_URL", "OPENAI_COMPATIBLE_API_KEY", "OPENAI_COMPATIBLE_MODEL",
+  "OPENAI_COMPATIBLE_REASONING_EFFORT", "OPENAI_COMPATIBLE_MAX_TOKENS"] as const;
+export const defaultOpenAiCompatibleBaseUrl = "https://integrate.api.nvidia.com/v1";
+export const defaultOpenAiCompatibleMaxTokens = 16384;
+const openAiCompatibleBaseUrlIssue = "OPENAI_COMPATIBLE_BASE_URL must be an https URL, or an http URL on 127.0.0.1, localhost, or [::1], with no credentials, query, or fragment";
+const loopbackHosts = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/**
+ * Returns the effective OpenAI-compatible base URL: blank means the NVIDIA NIM default, and a trailing `/` is removed.
+ * It must be https, or http on a loopback host, with no credentials, query, or fragment. The error never quotes the value.
+ */
+export function validateOpenAiCompatibleBaseUrl(value: string | undefined): string {
+  const text = value?.trim() || defaultOpenAiCompatibleBaseUrl;
+  let url: URL;
+  try { url = new URL(text); } catch { throw new Error(openAiCompatibleBaseUrlIssue); }
+  const secure = url.protocol === "https:" || (url.protocol === "http:" && loopbackHosts.has(url.hostname));
+  const credentials = url.username !== "" || url.password !== "" || /^[^:]+:\/\/[^/]*@/.test(text);
+  if (!secure || credentials || url.search !== "" || url.hash !== "" || /[?#]/.test(text)) throw new Error(openAiCompatibleBaseUrlIssue);
+  return url.href.replace(/\/+$/, "");
+}
+
+/** True when a validated base URL names `127.0.0.1`, `localhost`, or `[::1]`, so the API key is optional. */
+export function isLoopbackBaseUrl(baseUrl: string): boolean {
+  return loopbackHosts.has(new URL(baseUrl).hostname);
+}
+
 export type Configuration = {
   discordBotToken: string;
   discordGuildId: string;
@@ -28,7 +57,7 @@ export type Configuration = {
   discordStatusChannelId: string;
   discordTaskChannelId?: string;
   chatProvider: "discord";
-  agentProvider: "codex" | "claude" | "opencode" | "anthropic-api";
+  agentProvider: "codex" | "claude" | "opencode" | "anthropic-api" | "openai-compatible";
   // Compatibility types for retained PostgreSQL tooling. Normal loading omits these fields.
   postgresUrl?: string;
   postgresIsolationMode?: "application";
@@ -51,6 +80,16 @@ export type Configuration = {
   anthropicApiModel?: string;
   /** `ANTHROPIC_API_EFFORT` for an anthropic-api home. Unset means the model's own default. */
   anthropicApiEffort?: AnthropicApiEffort;
+  /** Effective `OPENAI_COMPATIBLE_BASE_URL` for an openai-compatible home, without a trailing `/`. */
+  openAiCompatibleBaseUrl?: string;
+  /** `OPENAI_COMPATIBLE_API_KEY` for an openai-compatible home. Optional only for a loopback base URL. Never log or display it. */
+  openAiCompatibleApiKey?: string;
+  /** `OPENAI_COMPATIBLE_MODEL` for an openai-compatible home. */
+  openAiCompatibleModel?: string;
+  /** `OPENAI_COMPATIBLE_REASONING_EFFORT` for an openai-compatible home. Unset means none is sent. */
+  openAiCompatibleReasoningEffort?: OpenAiCompatibleReasoningEffort;
+  /** `OPENAI_COMPATIBLE_MAX_TOKENS` for an openai-compatible home, or 16384 when unset. */
+  openAiCompatibleMaxTokens?: number;
   /** Non-fatal configuration warnings for `validate` and startup to print. They name settings only, never values. */
   warnings?: string[];
   memoryReviewTime: string;
@@ -71,8 +110,8 @@ export function validateConfiguration(values: Record<string, string | undefined>
   if (values.CHAT_PROVIDER && values.CHAT_PROVIDER !== "discord") {
     issues.push("CHAT_PROVIDER must be discord");
   }
-  if (values.AGENT_PROVIDER && !["codex", "claude", "opencode", "anthropic-api"].includes(values.AGENT_PROVIDER)) {
-    issues.push("AGENT_PROVIDER must be codex, claude, opencode, or anthropic-api");
+  if (values.AGENT_PROVIDER && !["codex", "claude", "opencode", "anthropic-api", "openai-compatible"].includes(values.AGENT_PROVIDER)) {
+    issues.push("AGENT_PROVIDER must be codex, claude, opencode, anthropic-api, or openai-compatible");
   }
   const agentInstanceId = values.AGENT_INSTANCE_ID?.trim();
   const projectDirectory = values.PROJECT_DIRECTORY?.trim() || undefined;
@@ -105,14 +144,43 @@ export function validateConfiguration(values: Record<string, string | undefined>
   }
   // Messages name the setting only. They never include the key or another value.
   const anthropicApi = values.AGENT_PROVIDER === "anthropic-api";
-  const warnings = anthropicApi ? [] : anthropicApiSettings.filter((key) => values[key]?.trim())
-    .map((key) => `${key} is ignored because AGENT_PROVIDER is not anthropic-api`);
+  const openAiCompatible = values.AGENT_PROVIDER === "openai-compatible";
+  const warnings = [
+    ...(anthropicApi ? [] : anthropicApiSettings.filter((key) => values[key]?.trim())
+      .map((key) => `${key} is ignored because AGENT_PROVIDER is not anthropic-api`)),
+    ...(openAiCompatible ? [] : openAiCompatibleSettings.filter((key) => values[key]?.trim())
+      .map((key) => `${key} is ignored because AGENT_PROVIDER is not openai-compatible`)),
+  ];
   const anthropicApiKey = anthropicApi ? values.ANTHROPIC_API_KEY?.trim() || undefined : undefined;
   if (anthropicApi && !anthropicApiKey) issues.push("ANTHROPIC_API_KEY is required when AGENT_PROVIDER is anthropic-api");
   const anthropicApiModel = anthropicApi ? values.ANTHROPIC_API_MODEL?.trim() || defaultAnthropicApiModel : undefined;
   const anthropicApiEffort = anthropicApi ? values.ANTHROPIC_API_EFFORT?.trim() || undefined : undefined;
   if (anthropicApiEffort && !(anthropicApiEfforts as readonly string[]).includes(anthropicApiEffort)) {
     issues.push("ANTHROPIC_API_EFFORT must be low, medium, high, xhigh, max, or blank");
+  }
+  let openAiCompatibleBaseUrl: string | undefined;
+  let openAiCompatibleApiKey: string | undefined;
+  let openAiCompatibleModel: string | undefined;
+  let openAiCompatibleReasoningEffort: string | undefined;
+  let openAiCompatibleMaxTokens: number | undefined;
+  if (openAiCompatible) {
+    try { openAiCompatibleBaseUrl = validateOpenAiCompatibleBaseUrl(values.OPENAI_COMPATIBLE_BASE_URL); }
+    catch (error) { issues.push((error as Error).message); }
+    openAiCompatibleApiKey = values.OPENAI_COMPATIBLE_API_KEY?.trim() || undefined;
+    if (openAiCompatibleBaseUrl && !openAiCompatibleApiKey && !isLoopbackBaseUrl(openAiCompatibleBaseUrl)) {
+      issues.push("OPENAI_COMPATIBLE_API_KEY is required unless OPENAI_COMPATIBLE_BASE_URL is a loopback URL");
+    }
+    openAiCompatibleModel = values.OPENAI_COMPATIBLE_MODEL?.trim() || undefined;
+    if (!openAiCompatibleModel) issues.push("OPENAI_COMPATIBLE_MODEL is required when AGENT_PROVIDER is openai-compatible");
+    openAiCompatibleReasoningEffort = values.OPENAI_COMPATIBLE_REASONING_EFFORT?.trim() || undefined;
+    if (openAiCompatibleReasoningEffort && !(openAiCompatibleEfforts as readonly string[]).includes(openAiCompatibleReasoningEffort)) {
+      issues.push("OPENAI_COMPATIBLE_REASONING_EFFORT must be low, medium, high, or blank");
+    }
+    const maxTokensValue = values.OPENAI_COMPATIBLE_MAX_TOKENS?.trim() || undefined;
+    openAiCompatibleMaxTokens = maxTokensValue ? Number(maxTokensValue) : defaultOpenAiCompatibleMaxTokens;
+    if (maxTokensValue && (!/^\d+$/.test(maxTokensValue) || !Number.isSafeInteger(openAiCompatibleMaxTokens) || openAiCompatibleMaxTokens <= 0)) {
+      issues.push("OPENAI_COMPATIBLE_MAX_TOKENS must be a positive integer or blank");
+    }
   }
   if (values.MEMORY_REVIEW_TIME && !/^([01]\d|2[0-3]):[0-5]\d$/.test(values.MEMORY_REVIEW_TIME)) {
     issues.push("MEMORY_REVIEW_TIME must be HH:MM");
@@ -142,6 +210,13 @@ export function validateConfiguration(values: Record<string, string | undefined>
     ...(anthropicApiKey ? { anthropicApiKey } : {}),
     ...(anthropicApiModel ? { anthropicApiModel } : {}),
     ...(anthropicApiEffort ? { anthropicApiEffort: anthropicApiEffort as AnthropicApiEffort } : {}),
+    ...(openAiCompatible ? {
+      openAiCompatibleBaseUrl: openAiCompatibleBaseUrl!,
+      ...(openAiCompatibleApiKey ? { openAiCompatibleApiKey } : {}),
+      openAiCompatibleModel: openAiCompatibleModel!,
+      ...(openAiCompatibleReasoningEffort ? { openAiCompatibleReasoningEffort: openAiCompatibleReasoningEffort as OpenAiCompatibleReasoningEffort } : {}),
+      openAiCompatibleMaxTokens: openAiCompatibleMaxTokens!,
+    } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
     memoryReviewTime: values.MEMORY_REVIEW_TIME!,
     memoryReviewMaxChars: limit,

@@ -144,7 +144,8 @@ export class TaskRunExecutor {
         ...(task.output_spec ? [`Expected output: ${task.output_spec}`] : []),
         ...(carryover ? [carryover] : []),
         messages.length ? `New Task thread messages:\n${messages.map((message) => message.body).join("\n\n")}` : "No new Task thread messages.",
-        // The anthropic-api runtime cannot write files; inoai still writes its reply to result.md.
+        // The anthropic-api runtime cannot write files; inoai still writes its reply to result.md. The CLIs and the
+        // openai-compatible local tools save files inside the output folder.
         this.agentProvider === "anthropic-api"
           ? "This is one Task Run. Reply in text; you cannot create files. Reply with a concise completion summary."
           : `This is one Task Run. Save only requested files inside ${output}. Do not overwrite files from prior runs. Do not create result.md; inoai writes it with your reply. Reply with a concise completion summary.`,
@@ -155,7 +156,10 @@ export class TaskRunExecutor {
       let connectionReport: ConnectionStatusReport | undefined;
       const usage: Usage = {};
       try {
-        const events = connections ? this.runtime.runTurn(active.sessionId, prompt, { connections: connections.turn }) : this.runtime.runTurn(active.sessionId, prompt);
+        // Options always reach the runtime: local tools may write only inside this run's output folder.
+        // A `tool_denials` event is not reported here; the denial note is a chat-only notice.
+        const events = this.runtime.runTurn(active.sessionId, prompt, { ...(connections ? { connections: connections.turn } : {}),
+          toolPolicy: { mode: "task", writeRoot: output } });
         for await (const event of events) {
           if (event.type === "answer") answer = event.text;
           if (event.type === "connection_status") connectionReport = event.connections;

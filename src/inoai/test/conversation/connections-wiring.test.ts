@@ -145,7 +145,8 @@ test("a Codex home with an invalid file starts with the warning, runs Turns, and
     assert.deepEqual(chat.replies, ["done"]);
     const task = await runTask(f, "codex", fakeRuntime(calls));
     assert.equal(task.run.state, "completed");
-    assert.deepEqual(calls.map((call) => call.argCount), [2, 2]);
+    assert.deepEqual(calls.map((call) => call.options), [{ toolPolicy: { mode: "chat" } },
+      { toolPolicy: { mode: "task", writeRoot: join(f.home.directory, "results", String(task.run.task_id), String(task.run.id)) } }]);
     assert.doesNotMatch(allEventText(f), /connection/);
   } finally { await f.release(); }
 });
@@ -241,7 +242,7 @@ test("a Turn that ends before init records every connection as unknown and adds 
   } finally { await f.release(); }
 });
 
-test("a Claude home with no connections file passes no options and records no connection events", async () => {
+test("a Claude home with no connections file passes only the tool policy and records no connection events", async () => {
   const f = await fixture("claude");
   try {
     const calls: Call[] = [];
@@ -249,8 +250,26 @@ test("a Claude home with no connections file passes no options and records no co
     assert.deepEqual(chat.replies, ["done"]);
     const task = await runTask(f, "claude", fakeRuntime(calls));
     assert.equal(task.run.state, "completed");
-    assert.deepEqual(calls.map((call) => call.argCount), [2, 2]);
+    assert.deepEqual(calls.map((call) => call.argCount), [3, 3]);
+    assert.deepEqual(calls.map((call) => call.options), [{ toolPolicy: { mode: "chat" } },
+      { toolPolicy: { mode: "task", writeRoot: join(f.home.directory, "results", String(task.run.task_id), String(task.run.id)) } }]);
     assert.doesNotMatch(allEventText(f), /connection/);
     assert.doesNotMatch(task.result, /## Connections/);
+  } finally { await f.release(); }
+});
+
+test("an openai-compatible home with no connections file gets chat mode for chat and Task mode for a Task Run", async () => {
+  const f = await fixture("openai-compatible");
+  try {
+    const calls: Call[] = [];
+    const chat = await runChat(f, "openai-compatible", fakeRuntime(calls));
+    assert.deepEqual(chat.replies, ["done"]);
+    const task = await runTask(f, "openai-compatible", fakeRuntime(calls));
+    assert.equal(task.run.state, "completed");
+    const output = join(f.home.directory, "results", String(task.run.task_id), String(task.run.id));
+    assert.deepEqual(calls.map((call) => call.options), [{ toolPolicy: { mode: "chat" } }, { toolPolicy: { mode: "task", writeRoot: output } }]);
+    // The Task prompt uses the CLI save-files line, which names the same output folder.
+    assert.equal(calls[1]!.prompt.includes(`Save only requested files inside ${output}.`), true);
+    assert.doesNotMatch(allEventText(f), /connection/);
   } finally { await f.release(); }
 });

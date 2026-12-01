@@ -7,6 +7,8 @@ import type { Configuration } from "../../../agent-instance/config.js";
 import type { AgentHistoryEntry, AgentHistoryRow, AgentHistorySession } from "../../../agent-runtime/ports.js";
 import { inspectRuntimeHomeLock, resolveRuntimeHome, type RuntimeHome } from "../../../agent-instance/runtime-home.js";
 import { nextRunAt, taskSpecFromRow, toTaskColumns, type TaskColumns, type TaskSpec } from "../../../tasks/schedule.js";
+import { commandApprovalSummary, knownApprovalCardBodies, knownApprovalSummaries } from "../../../persistence/approval-records.js";
+import type { ApprovalSummary } from "../../../persistence/approval-records.js";
 
 export const databaseBusyTimeoutMs = 5_000;
 
@@ -521,10 +523,10 @@ function validateMaintenanceDatabase(database: DatabaseSync): void {
     EXISTS(SELECT 1 FROM messages WHERE direction='user' AND state='processing' AND deleted_at IS NULL) AS stale_messages,
     EXISTS(SELECT 1 FROM memory_reviews WHERE state='processing' AND deleted_at IS NULL) AS stale_reviews,
     EXISTS(SELECT 1 FROM messages WHERE id IN (SELECT request_message_id FROM approvals WHERE request_message_id IS NOT NULL)
-      AND direction='agent' AND body != 'Legacy approval request redacted') AS unredacted_requests,
-    EXISTS(SELECT 1 FROM approvals WHERE summary != 'Legacy approval request redacted'
+      AND direction='agent' AND body NOT IN ('Legacy approval request redacted', ?, ?)) AS unredacted_requests,
+    EXISTS(SELECT 1 FROM approvals WHERE summary NOT IN ('Legacy approval request redacted', ?, ?)
       OR (state='pending' AND deleted_at IS NULL)) AS legacy_approvals,
-    EXISTS(SELECT 1 FROM task_runs WHERE state='processing' AND deleted_at IS NULL) AS stale_task_runs`).get() as {
+    EXISTS(SELECT 1 FROM task_runs WHERE state='processing' AND deleted_at IS NULL) AS stale_task_runs`).get(...knownApprovalCardBodies, ...knownApprovalSummaries) as {
       stale_messages: number; stale_reviews: number; unredacted_requests: number; legacy_approvals: number; stale_task_runs: number;
     };
   if (Object.values(recovery).some(Boolean)) {
@@ -648,11 +650,12 @@ export type ApprovalRecord = AuditColumns & {
   state: "pending" | "approved" | "rejected" | "expired" | "failed";
 };
 
-export const commandApprovalSummary = "Codex command approval (preview shown only in Discord)";
+export { commandApprovalSummary };
 
-export function createCommandApproval(database: DatabaseSync, sessionId: number, runtimeApprovalId: string, expiresAt: number): ApprovalRecord {
+/** `summary` must be one of the fixed `knownApprovalSummaries`; it never holds a preview. */
+export function createCommandApproval(database: DatabaseSync, sessionId: number, runtimeApprovalId: string, expiresAt: number, actor: string, summary: ApprovalSummary): ApprovalRecord {
   const result = database.prepare(`INSERT INTO approvals (session_id, runtime_approval_id, summary, expires_at, created_by, updated_by)
-    VALUES (?, ?, ?, ?, 'runtime:codex', 'runtime:codex')`).run(sessionId, runtimeApprovalId, commandApprovalSummary, expiresAt);
+    VALUES (?, ?, ?, ?, ?, ?)`).run(sessionId, runtimeApprovalId, summary, expiresAt, actor, actor);
   return activeRow<ApprovalRecord>(database, "SELECT * FROM approvals WHERE id = ? AND deleted_at IS NULL", Number(result.lastInsertRowid))!;
 }
 
@@ -661,9 +664,9 @@ export function setCommandApprovalCard(database: DatabaseSync, approvalId: numbe
     WHERE id = ? AND state = 'pending' AND request_message_id IS NULL AND deleted_at IS NULL`).run(messageId, approvalId).changes === 1;
 }
 
-export function resolveCommandApproval(database: DatabaseSync, approvalId: number, state: "approved" | "rejected" | "expired" | "failed"): boolean {
-  return database.prepare(`UPDATE approvals SET state = ?, updated_at = unixepoch(), updated_by = 'runtime:codex'
-    WHERE id = ? AND state = 'pending' AND deleted_at IS NULL`).run(state, approvalId).changes === 1;
+export function resolveCommandApproval(database: DatabaseSync, approvalId: number, state: "approved" | "rejected" | "expired" | "failed", actor: string): boolean {
+  return database.prepare(`UPDATE approvals SET state = ?, updated_at = unixepoch(), updated_by = ?
+    WHERE id = ? AND state = 'pending' AND deleted_at IS NULL`).run(state, actor, approvalId).changes === 1;
 }
 
 export type MemoryRecord = AuditColumns & {
@@ -1215,17 +1218,17 @@ export function recoverLegacyApprovals(database: DatabaseSync): void {
     // but remove its preview before any Discord recovery or UI read can expose it.
     database.prepare(`UPDATE messages SET body = 'Legacy approval request redacted', updated_at = unixepoch(), updated_by = 'startup-recovery'
       WHERE id IN (SELECT request_message_id FROM approvals WHERE request_message_id IS NOT NULL)
-        AND direction = 'agent' AND body NOT IN ('Legacy approval request redacted', 'Codex command approval card')`).run();
+        AND direction = 'agent' AND body NOT IN ('Legacy approval request redacted', ?, ?)`).run(...knownApprovalCardBodies);
     database.prepare(`UPDATE approvals SET summary = 'Legacy approval request redacted', updated_at = unixepoch(),
       updated_by = CASE WHEN state = 'failed' AND updated_by = 'startup-recovery' THEN updated_by ELSE 'startup-redaction' END
-      WHERE summary NOT IN ('Legacy approval request redacted', ?)`).run(commandApprovalSummary);
+      WHERE summary NOT IN ('Legacy approval request redacted', ?, ?)`).run(...knownApprovalSummaries);
     const pending = database.prepare("SELECT id, session_id, summary FROM approvals WHERE state = 'pending' AND deleted_at IS NULL").all() as Array<{ id: number; session_id: number; summary: string }>;
     const fail = database.prepare(`UPDATE approvals SET state = 'failed', updated_at = unixepoch(), updated_by = 'startup-recovery'
       WHERE id = ? AND state = 'pending' AND deleted_at IS NULL`);
     for (const row of pending) {
       fail.run(row.id);
       createEvent(database, { session_id: row.session_id, message_id: null,
-        event_type: row.summary === commandApprovalSummary ? "approval_failed_restart" : "legacy_approval_failed",
+        event_type: (knownApprovalSummaries as readonly string[]).includes(row.summary) ? "approval_failed_restart" : "legacy_approval_failed",
         detail: "saved approval cannot resume; fresh request required" }, "startup-recovery");
     }
     database.exec("COMMIT");
@@ -1596,9 +1599,9 @@ export function latestConnectionStatuses(database: DatabaseSync, names: string[]
   return statuses;
 }
 
-export function failApproval(database: DatabaseSync, id: number): void {
-  database.prepare(`UPDATE approvals SET state = 'failed', updated_at = unixepoch(), updated_by = 'runtime:codex'
-    WHERE id = ? AND state = 'pending' AND deleted_at IS NULL`).run(id);
+export function failApproval(database: DatabaseSync, id: number, actor: string): void {
+  database.prepare(`UPDATE approvals SET state = 'failed', updated_at = unixepoch(), updated_by = ?
+    WHERE id = ? AND state = 'pending' AND deleted_at IS NULL`).run(actor, id);
 }
 
 export function createMemory(database: DatabaseSync, memory: NewMemory, actor = "system"): MemoryRecord {

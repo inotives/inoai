@@ -2,12 +2,17 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { RuntimeFailure } from "../agent-runtime/ports.js";
 import type { AgentRuntime, RuntimeFailureKind } from "../agent-runtime/ports.js";
-import { legacyApprovalNotice, permissionDeclinedNotice, permissionSkippedNotice } from "../transport/approval-relay.js";
+import { legacyApprovalNotice, previousLegacyApprovalNotice, permissionDeclinedNotice, permissionSkippedNotice } from "../transport/approval-relay.js";
 import { fixedTurnNotices, providerMismatchNotice } from "../conversation/conversation-worker.js";
 import { completeMemoryReview, createEvent, createMemory, createMemoryReview, listMemories, listPendingMemoryProposals, maxReviewProposals, messagesForMemoryReview, softDeleteMemory, storeReviewProposals } from "../connectors/persistence/sqlite/legacy-database.js";
 import type { MemoryProposalRecord, MemoryRecord, MemoryReviewRecord, MessageRecord, ReviewProposalDraft, ReviewProposalSkip } from "../connectors/persistence/sqlite/legacy-database.js";
 import { openCodeAuthenticationNotice } from "../connectors/agent-runtime/opencode-runtime.js";
 import { anthropicApiAuthenticationNotice, anthropicApiMaxTokensNotice, anthropicApiRefusalNotice } from "../connectors/agent-runtime/anthropic-api-runtime.js";
+import {
+  openAiCompatibleAuthenticationNotice, openAiCompatibleContextNotice, openAiCompatibleRequestRejectedNotice, openAiCompatibleStopNotices,
+  openAiCompatibleStubs,
+} from "../connectors/agent-runtime/openai-compatible-runtime.js";
+import { localToolApprovalCardBody } from "../persistence/approval-records.js";
 import { secretLike } from "../conversation/prompt-context.js";
 import { runtimeFailureNotice } from "../conversation/runtime-turn.js";
 import type { MemoryReviewCommit, MemoryReviewCommitResult, MemoryReviewSnapshot } from "../persistence/operational-store.js";
@@ -168,6 +173,7 @@ const providerNotices: Array<Pick<AgentRuntime, "displayName" | "loginHint" | "a
   { displayName: "Claude", loginHint: "claude /login" },
   { displayName: "OpenCode", loginHint: "opencode auth login", authenticationNotice: openCodeAuthenticationNotice },
   { displayName: "Anthropic API", loginHint: "ANTHROPIC_API_KEY", authenticationNotice: anthropicApiAuthenticationNotice },
+  { displayName: "OpenAI-compatible API", loginHint: "OPENAI_COMPATIBLE_API_KEY", authenticationNotice: openAiCompatibleAuthenticationNotice },
 ];
 // The body recoverLegacyApprovals (database.ts) gives an old approval prompt.
 const legacyRedactedBody = "Legacy approval request redacted";
@@ -179,12 +185,19 @@ function fixedNotices(runtime: AgentRuntime): Set<string> {
   return new Set([
     ...fixedTurnNotices,
     ...providers.flatMap((provider) => kinds.map((kind) => runtimeFailureNotice(kind, provider))),
-    ...["codex", "claude", "opencode", "anthropic-api", "other"].flatMap((stored) => providers.map(({ displayName }) => providerMismatchNotice(stored, displayName))),
+    ...["codex", "claude", "opencode", "anthropic-api", "openai-compatible", "other"].flatMap((stored) => providers.map(({ displayName }) => providerMismatchNotice(stored, displayName))),
     ...providers.map(({ displayName }) => permissionDeclinedNotice(displayName)),
     ...providers.map(({ displayName }) => permissionSkippedNotice(displayName)),
     anthropicApiRefusalNotice,
     anthropicApiMaxTokensNotice,
+    openAiCompatibleAuthenticationNotice,
+    openAiCompatibleRequestRejectedNotice,
+    openAiCompatibleContextNotice,
+    ...openAiCompatibleStopNotices,
+    ...Object.values(openAiCompatibleStubs),
+    localToolApprovalCardBody,
     legacyApprovalNotice,
+    previousLegacyApprovalNotice,
     legacyRedactedBody,
   ]);
 }

@@ -1,5 +1,5 @@
 import { RuntimeFailure } from "../agent-runtime/ports.js";
-import type { AgentRuntime, RuntimeEvent, TurnConnections } from "../agent-runtime/ports.js";
+import type { AgentRuntime, RuntimeEvent, TurnConnections, TurnToolPolicy } from "../agent-runtime/ports.js";
 
 export type RuntimeTurnStore = {
   createEvent(input: { session_id: number; message_id: number | null; event_type: string; detail: string }, actor: string): Promise<unknown>;
@@ -8,8 +8,10 @@ export type RuntimeTurnStore = {
 };
 
 export type RuntimeTurnOutcome =
-  | { state: "completed"; answer: string; attempts: number; replaySafe: false }
-  | { state: "failed"; reason: RuntimeFailure["kind"]; notice: string; attempts: number; replaySafe: boolean };
+  // `toolDenials` is set when the answered attempt reported refused, rejected, or expired tool calls.
+  | { state: "completed"; answer: string; attempts: number; replaySafe: false; toolDenials?: number }
+  // `runtimeNotice` is set when `notice` is the runtime's own fixed text rather than the generic one for `reason`.
+  | { state: "failed"; reason: RuntimeFailure["kind"]; notice: string; attempts: number; replaySafe: boolean; runtimeNotice?: true };
 
 const maxAttempts = 3;
 function failureNotice(kind: RuntimeFailure["kind"], { displayName: name, loginHint, authenticationNotice }: Pick<AgentRuntime, "displayName" | "loginHint" | "authenticationNotice">): string {
@@ -27,15 +29,17 @@ function failureNotice(kind: RuntimeFailure["kind"], { displayName: name, loginH
 
 export { failureNotice as runtimeFailureNotice };
 
-function failureKind(error: unknown): { reason: RuntimeFailure["kind"]; replaySafe: boolean } {
-  if (error instanceof RuntimeFailure) return { reason: error.kind, replaySafe: error.replaySafe };
+function failureKind(error: unknown): { reason: RuntimeFailure["kind"]; replaySafe: boolean; notice?: string } {
+  if (error instanceof RuntimeFailure) return { reason: error.kind, replaySafe: error.replaySafe, ...(error.notice ? { notice: error.notice } : {}) };
   if (error instanceof Error && error.message.startsWith("Codex request timed out:")) return { reason: "timed_out", replaySafe: false };
   return { reason: "uncertain", replaySafe: false };
 }
 
-/** One Turn's connections and a listener for the runtime's server status report. */
+/** One Turn's connections, its tool policy, and a listener for the runtime's server status report. */
 export type RuntimeTurnConnections = {
   connections?: TurnConnections;
+  /** Defaults to chat mode; every attempt gets the same policy. */
+  toolPolicy?: TurnToolPolicy;
   onConnectionStatus?: (connections: Extract<RuntimeEvent, { type: "connection_status" }>["connections"]) => void;
 };
 
@@ -82,9 +86,13 @@ export async function runRuntimeTurn(
     const usage: Usage = {};
     try {
       let answer: string | undefined;
-      const events = turn.connections ? runtime.runTurn(agentSessionId, prompt, { connections: turn.connections }) : runtime.runTurn(agentSessionId, prompt);
+      let toolDenials = 0;
+      // Options always reach the runtime, so a runtime with local tools never falls back to its read-only default.
+      const events = runtime.runTurn(agentSessionId, prompt, { ...(turn.connections ? { connections: turn.connections } : {}),
+        toolPolicy: turn.toolPolicy ?? { mode: "chat" } });
       for await (const event of events) {
         if (event.type === "progress") onProgress(event.text);
+        else if (event.type === "tool_denials") toolDenials += event.count;
         else if (event.type === "connection_status") turn.onConnectionStatus?.(event.connections);
         else if (event.type === "session") {
           const session = await database.getSession(sessionId);
@@ -96,9 +104,9 @@ export async function runRuntimeTurn(
       if (answer === undefined) throw new RuntimeFailure("uncertain");
       await database.createEvent({ session_id: sessionId, message_id: messageId, event_type: "runtime_completed", detail: `attempt=${attempt}` }, "runtime");
       await recordUsage(database, sessionId, messageId, usage);
-      return { state: "completed", answer, attempts: attempt, replaySafe: false };
+      return { state: "completed", answer, attempts: attempt, replaySafe: false, ...(toolDenials > 0 ? { toolDenials } : {}) };
     } catch (error) {
-      const { reason, replaySafe } = failureKind(error);
+      const { reason, replaySafe, notice } = failureKind(error);
       await database.createEvent({ session_id: sessionId, message_id: messageId, event_type: "runtime_failure", detail: `attempt=${attempt}; reason=${reason}; replay_safe=${replaySafe}` }, "runtime");
       await recordUsage(database, sessionId, messageId, usage);
       if (shutdown?.aborted) return { state: "failed", reason: "cancelled", notice: failureNotice("cancelled", runtime), attempts: attempt, replaySafe: false };
@@ -106,7 +114,9 @@ export async function runRuntimeTurn(
         await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
         continue;
       }
-      return { state: "failed", reason, notice: failureNotice(reason, runtime), attempts: attempt, replaySafe };
+      // A runtime's own fixed notice for this failure replaces the generic one.
+      return { state: "failed", reason, notice: notice ?? failureNotice(reason, runtime), attempts: attempt, replaySafe,
+        ...(notice !== undefined ? { runtimeNotice: true as const } : {}) };
     }
   }
   throw new Error("Unreachable retry state");

@@ -419,7 +419,7 @@ async function readRoleList(rolesDirectory: string): Promise<UiRole[]> {
   return Promise.all(entries.map((entry) => entry.valid ? readUiRole(rolesDirectory, entry.id) : invalidRole(entry.id, entry.reason ?? "invalid role")));
 }
 
-const NON_CLAUDE_PROVIDERS = new Set(["codex", "opencode", "anthropic-api"]);
+const NON_CLAUDE_PROVIDERS = new Set(["codex", "opencode", "anthropic-api", "openai-compatible"]);
 const CONNECTION_STATUSES = new Set(["connected", "failed", "needs_auth", "unknown"]);
 
 /**

@@ -1,6 +1,6 @@
 # inoai implementation phases
 
-V1 proves a safe Discord-to-Codex conversation flow, with Claude CLI and OpenCode added as further runtimes in Phases 5a and 5b, using the local CLI's configured capabilities. IP-0007 adds a fourth runtime, `anthropic-api`, that calls the Anthropic Messages API with an API key. The Codex and Claude CLI runtimes still use only subscription sign-in. It does not add a scheduler or remote UI access. A later opt-in phase adds UI access from one selected private LAN address; Internet UI access remains out of scope.
+V1 proves a safe Discord-to-Codex conversation flow, with Claude CLI and OpenCode added as further runtimes in Phases 5a and 5b, using the local CLI's configured capabilities. IP-0007 adds a fourth runtime, `anthropic-api`, that calls the Anthropic Messages API with an API key. IP-0010 adds a fifth, `openai-compatible`, that runs inoai's own tool loop against an OpenAI-compatible endpoint with an API key. The Codex and Claude CLI runtimes still use only subscription sign-in. It does not add a scheduler or remote UI access. A later opt-in phase adds UI access from one selected private LAN address; Internet UI access remains out of scope.
 
 ## Delivery status
 
@@ -235,7 +235,7 @@ Phase 5b acceptance requires deterministic fake-CLI tests and the live Discord s
 
 **Purpose:** distill stable preferences and project decisions from the local archive without adding chat noise.
 
-A Recap covers one Agent Session's archived Messages since that Session's prior Recap. Reviews run text-only in throwaway runtime sessions ([ADR 0010](adr/0010-memory-reviews-run-text-only-in-throwaway-sessions.md)). Claude is fully supported and live-verified. Codex review support is implemented with the read-only sandbox and approval policy `never` settings but disabled, because a Codex review thread still loads the owner's MCP servers; Codex and OpenCode homes skip reviews and record the skip without moving any cursor. Since IP-0007, `anthropic-api` homes also review, with one tool-free request ([ADR 0030](adr/0030-anthropic-api-runtime.md)).
+A Recap covers one Agent Session's archived Messages since that Session's prior Recap. Reviews run text-only in throwaway runtime sessions ([ADR 0010](adr/0010-memory-reviews-run-text-only-in-throwaway-sessions.md)). Claude is fully supported and live-verified. Codex review support is implemented with the read-only sandbox and approval policy `never` settings but disabled, because a Codex review thread still loads the owner's MCP servers; Codex and OpenCode homes skip reviews and record the skip without moving any cursor. Since IP-0007, `anthropic-api` homes also review, with one tool-free request ([ADR 0030](adr/0030-anthropic-api-runtime.md)). Since IP-0010, `openai-compatible` homes review the same way ([ADR 0033](adr/0033-openai-compatible-runtime.md)).
 
 ### Tasks
 
@@ -404,7 +404,7 @@ The Agent Tasks phase adds owner-only Discord controls, durable SQLite Task and 
 
 **Purpose:** add `AGENT_PROVIDER=anthropic-api`, a fourth Agent Runtime that calls the Anthropic Messages API directly with `ANTHROPIC_API_KEY` from the runtime home's `.env`. See [ADR 0030](adr/0030-anthropic-api-runtime.md) and [the provider section in INSTRUCTIONS.md](../INSTRUCTIONS.md#anthropic-api).
 
-This narrows the V1 "no API" boundary. It still applies to the `codex` and `claude` providers: their credential rules are unchanged, and the Claude CLI guard still refuses `ANTHROPIC_API_KEY`. Only `anthropic-api` uses an API key.
+This narrows the V1 "no API" boundary. It still applies to the `codex` and `claude` providers: their credential rules are unchanged, and the Claude CLI guard still refuses `ANTHROPIC_API_KEY`. Only `anthropic-api` uses an API key. IP-0010 later adds `openai-compatible` as a second API-key provider ([ADR 0033](adr/0033-openai-compatible-runtime.md)).
 
 Delivered:
 
@@ -431,3 +431,21 @@ Delivered:
 - `connection_status` events, failure notes in replies and `result.md`, a `/inoai status` Connections line, and a read-only Connections block in the UI profile view.
 
 Claude homes only. Other providers ignore the file with a startup warning. Memory Reviews stay tool-free. No REST connections, OAuth, or UI and Discord management.
+
+## OpenAI-compatible API runtime (IP-0010)
+
+**Purpose:** add `AGENT_PROVIDER=openai-compatible`, a fifth Agent Runtime. inoai runs its own agent loop against any OpenAI-compatible `/chat/completions` endpoint, with NVIDIA NIM as the default, and runs local file and shell tools under owner approval. See [ADR 0033](adr/0033-openai-compatible-runtime.md) and [the provider section in INSTRUCTIONS.md](../INSTRUCTIONS.md#openai-compatible-api).
+
+This narrows the V1 "no API" boundary again. It still applies to the `codex` and `claude` providers: their credential rules are unchanged. Only `anthropic-api` and `openai-compatible` use an API key. ADR 0033 supersedes ADR 0030 Q2 and Q3 for this provider only.
+
+Delivered:
+
+- Settings `OPENAI_COMPATIBLE_BASE_URL` (default `https://integrate.api.nvidia.com/v1`), `OPENAI_COMPATIBLE_API_KEY` (required unless the base URL is loopback), `OPENAI_COMPATIBLE_MODEL` (required), `OPENAI_COMPATIBLE_REASONING_EFFORT` (optional), and `OPENAI_COMPATIBLE_MAX_TOKENS` (default 16384). Other homes ignore them with a warning that names the setting only.
+- A `fetch` client with an SSE parser, no SDK, and no redirects. A startup `GET /models` check that spends no tokens.
+- A Turn loop with at most 25 requests and 30 minutes per Turn, fixed stop notices, and a stub stored after tool rounds.
+- Six Local Tools: `read_file`, `list_dir`, `search_files`, `write_file`, `edit_file`, and `run_shell`. Protected paths, safe reads and writes, value-shaped secret masking, and output caps.
+- Owner Discord Tool Approval cards for every write, edit, and shell command in chat, through the provider-neutral `ToolApprovals` port and `LocalToolApprovalRelay`. Shared approval recovery and live maintenance accept the new summary. The restart notice is neutral for every provider.
+- Task Runs with reads, plus writes only inside the run's result folder. No shell and no cards.
+- History in the existing `agent_history` tables with no schema change, Memory Review as one tool-free request, token usage, and `inoai setup` support.
+
+No images, web tools, MCP tools, OS sandbox, auto-approve, compaction, cost recording, skill scripts, or Postgres support. The owner ran the live NIM check and accepted the feature on 2026-12-02. `moonshotai/kimi-k3.1-pro` passed the startup check, chat, and a multi-round tool Turn, then NIM returned HTTP 529 "Service temporarily overloaded" repeatedly. The remaining steps passed on `mistralai/mistral-large-4-1t-a52b`. A model list with a fallback model is backlog item BL-0071.

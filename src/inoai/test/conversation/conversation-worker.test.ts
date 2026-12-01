@@ -10,7 +10,8 @@ import { RuntimeFailure } from "../../agent-runtime/ports.js";
 import type { AgentRuntime, RuntimeEvent } from "../../agent-runtime/ports.js";
 import { ClaudeRuntime } from "../../connectors/agent-runtime/claude-runtime.js";
 import { CodexRuntime } from "../../connectors/agent-runtime/codex-runtime.js";
-import { ConversationWorker } from "../../conversation/conversation-worker.js";
+import { ConversationWorker, toolDenialNote } from "../../conversation/conversation-worker.js";
+import { openAiCompatibleRequestRejectedNotice } from "../../connectors/agent-runtime/openai-compatible-runtime.js";
 import { archiveMessage, claimNextMessage, createSession, listMessages, markRuntimeStarted, openDatabase, upsertUser } from "../../connectors/persistence/sqlite/legacy-database.js";
 import { start, startTransport } from "../../../index.js";
 import { OpenCodeRuntime } from "../../connectors/agent-runtime/opencode-runtime.js";
@@ -472,6 +473,61 @@ test("other failure kinds keep the generic notices and the existing FIFO fallbac
     attempts: 1, state: "failed", failureDetail: "Runtime cancelled; replay_safe=false", mode: "per-session" });
 });
 
+// Runs one openai-compatible Turn through the worker with a fake runtime that yields the given events.
+async function openAiCompatibleTurn(run: () => AsyncGenerator<RuntimeEvent>) {
+  const directory = await mkdtemp(join(tmpdir(), "inoai-worker-openai-"));
+  try {
+    const home = await bootstrapRuntimeHome(directory);
+    const database = openDatabase(home);
+    const owner = upsertUser(database, { transport: "discord", workspace_id: "guild", external_user_id: "owner",
+      display_name: null, role: "owner", state: "active" })!;
+    const session = createSession(database, { user_id: owner.id, transport: "discord", workspace_id: "guild",
+      parent_conversation_id: "channel", conversation_id: "thread", initiating_external_message_id: "turn",
+      agent_provider: "openai-compatible", agent_session_id: "openai-session", project_path: directory });
+    archiveMessage(database, { session_id: session.id, transport: "discord", workspace_id: "guild",
+      external_message_id: "turn", external_author_id: "owner", user_id: owner.id, direction: "user", body: "turn",
+      reply_to_external_message_id: null, in_reply_to_message_id: null });
+    let attempts = 0;
+    const runtime: AgentRuntime = {
+      displayName: "OpenAI-compatible API", loginHint: "OPENAI_COMPATIBLE_API_KEY",
+      async createSession() { throw new Error("Unexpected create"); }, async resumeSession() {},
+      runTurn() { attempts++; return run(); },
+      async cancel() {}, health() { return { state: "ready" }; }, async close() {},
+    };
+    const transport = new FakeTransport();
+    const worker = new ConversationWorker(sqliteStore(database), home, runtime, "openai-compatible", () => {}, transport);
+    try {
+      worker.wake();
+      await worker.idle();
+      const rows = listMessages(database, session.id);
+      return { sent: transport.sent, attempts, archived: rows.filter((row) => row.direction === "agent").map((row) => row.body) };
+    } finally { await worker.stop(); database.close(); }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+}
+
+test("a Turn with tool denials posts the fixed denial note once, after the answer, without tool names", async () => {
+  const result = await openAiCompatibleTurn(async function* () {
+    yield { type: "tool_denials", count: 3 };
+    yield { type: "answer", text: "final answer" };
+  });
+  assert.deepEqual(result.sent, ["final answer", toolDenialNote]);
+  assert.deepEqual(result.archived, ["final answer", toolDenialNote]);
+  assert.equal(toolDenialNote, "Some tool actions were not run (refused, rejected, or expired). The answer was written without them.");
+  assert.doesNotMatch(toolDenialNote, /write_file|edit_file|run_shell|read_file|\//);
+  const clean = await openAiCompatibleTurn(async function* () { yield { type: "answer", text: "final answer" }; });
+  assert.deepEqual(clean.sent, ["final answer"]);
+});
+
+test("a pre_start failure with the runtime's own notice shows that notice; a plain pre_start keeps the generic one", async () => {
+  const rejected = await openAiCompatibleTurn(async function* () {
+    throw new RuntimeFailure("pre_start", false, openAiCompatibleRequestRejectedNotice);
+  });
+  assert.deepEqual(rejected.sent, [openAiCompatibleRequestRejectedNotice]);
+  assert.equal(rejected.attempts, 1);
+  const generic = await openAiCompatibleTurn(async function* () { throw new RuntimeFailure("pre_start", false); });
+  assert.deepEqual(generic.sent, ["I couldn't complete that turn safely. Please check the local archive before sending a new request."]);
+});
+
 test("shutdown cancels the active turn and leaves later pending input for restart", async () => {
   const directory = await mkdtemp(join(tmpdir(), "inoai-worker-stop-"));
   try {
@@ -636,7 +692,7 @@ test("concurrency fallback log names the runtime", async () => {
   }
 });
 
-async function runScriptSkillTurn(provider: "codex" | "anthropic-api"): Promise<string> {
+async function runScriptSkillTurn(provider: "codex" | "anthropic-api" | "openai-compatible"): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), "inoai-worker-skill-script-"));
   const source = await mkdtemp(join(tmpdir(), "inoai-worker-skill-source-"));
   try {
@@ -680,6 +736,12 @@ test("selected Discord skill exposes validated script paths to the runtime promp
 
 test("an anthropic-api Turn gets the selected skill's SKILL.md text but no scripts or execution instructions", async () => {
   const prompt = await runScriptSkillTurn("anthropic-api");
+  assert.match(prompt, /Use the local helper script\./);
+  assert.doesNotMatch(prompt, /run\.mjs|\[Skill execution policy\]|current working directory:/);
+});
+
+test("an openai-compatible Turn gets the selected skill's SKILL.md text but no scripts or execution instructions", async () => {
+  const prompt = await runScriptSkillTurn("openai-compatible");
   assert.match(prompt, /Use the local helper script\./);
   assert.doesNotMatch(prompt, /run\.mjs|\[Skill execution policy\]|current working directory:/);
 });

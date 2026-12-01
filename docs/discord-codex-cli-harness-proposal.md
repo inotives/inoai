@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Build a small, personal Discord bot that lets an allowlisted owner continue Codex CLI conversations from Discord. It must use the locally signed-in ChatGPT account and its included Codex usage--not the OpenAI API and not an API key. This boundary still holds for the `codex` and `claude` providers. Only the later `anthropic-api` provider uses an API key ([ADR 0030](adr/0030-anthropic-api-runtime.md)).
+Build a small, personal Discord bot that lets an allowlisted owner continue Codex CLI conversations from Discord. It must use the locally signed-in ChatGPT account and its included Codex usage--not the OpenAI API and not an API key. This boundary still holds for the `codex` and `claude` providers. Only the later `anthropic-api` and `openai-compatible` providers use an API key ([ADR 0030](adr/0030-anthropic-api-runtime.md), [ADR 0033](adr/0033-openai-compatible-runtime.md)).
 
 The bot is a remote conversation surface for a local Codex installation. It is not a multi-tenant agent service, a general shell bot, or a replacement for Codex's permission model.
 
@@ -99,7 +99,7 @@ health() -> runtime status
 review?(prompt) -> text   (optional; text-only in a throwaway session per ADR 0010; a runtime without it does not review)
 ```
 
-`AGENT_PROVIDER` selects the Codex adapter, the Claude adapter (Phase 5a), the OpenCode adapter (Phase 5b), or the Anthropic API adapter (`anthropic-api`, IP-0007). The runtime selector is a simple TypeScript `switch`, not a plugin registry. Adding another adapter later means adding one adapter that satisfies this interface and one selection branch; Discord, SQLite, queueing, dashboard, and memory code stay unchanged.
+`AGENT_PROVIDER` selects the Codex adapter, the Claude adapter (Phase 5a), the OpenCode adapter (Phase 5b), the Anthropic API adapter (`anthropic-api`, IP-0007), or the OpenAI-compatible API adapter (`openai-compatible`, IP-0010). The runtime selector is a simple TypeScript `switch`, not a plugin registry. Adding another adapter later means adding one adapter that satisfies this interface and one selection branch; Discord, SQLite, queueing, dashboard, and memory code stay unchanged.
 
 Each `.inoai-connect*` runtime home selects exactly one provider. For example, `.inoai-connect/` may use `AGENT_PROVIDER=codex` and one Discord bot token, while `.inoai-connect-claude/` uses `AGENT_PROVIDER=claude` and another token. They are separate bot instances with separate SQLite archives and agent Memory; this is deliberate rather than per-user Memory isolation.
 
@@ -124,6 +124,10 @@ The OpenCode adapter spawns the owner's installed `opencode run --format json --
 ### Anthropic API runtime (IP-0007)
 
 The `anthropic-api` adapter calls the Anthropic Messages API directly with `ANTHROPIC_API_KEY` from the runtime home's `.env` ([ADR 0030](adr/0030-anthropic-api-runtime.md)). It has no local tools; it uses only Anthropic-hosted web search and web fetch, so nothing runs on the owner's machine. Prompts and web results go to Anthropic and are billed to the key's Console organization. inoai stores each Agent Session's history in append-only SQLite tables and replays it on every Turn. The Codex and Claude adapters keep their subscription-only rules; the Claude credential guard still refuses an API key.
+
+### OpenAI-compatible API runtime (IP-0010)
+
+The `openai-compatible` adapter runs inoai's own agent loop against any OpenAI-compatible `/chat/completions` endpoint, with NVIDIA NIM as the default ([ADR 0033](adr/0033-openai-compatible-runtime.md)). Its key comes from `OPENAI_COMPATIBLE_API_KEY` in the runtime home's `.env`. Unlike `anthropic-api`, it runs local tools on the owner's machine: it reads the project folder without asking, and it writes files or runs shell commands only after the owner approves an exact-action Discord card. Approved shell commands are not sandboxed. Task Runs may write only inside their result folder and never run shell commands. Prompts, file contents the model reads, and command output go to the configured endpoint and are billed to its account. History, including tool arguments and masked tool results, is stored in the append-only SQLite history tables. The Codex and Claude adapters keep their subscription-only rules.
 
 ### Dynamic chat transport
 
@@ -265,7 +269,7 @@ Discord messages are untrusted input, even in a personal server. The first relea
 
 ## Non-goals
 
-- OpenAI API integration, API-key management, usage resale, or per-user billing. The one exception is the `anthropic-api` provider: it reads one Anthropic Console key from its runtime home's `.env` ([ADR 0030](adr/0030-anthropic-api-runtime.md)).
+- OpenAI API integration, API-key management, usage resale, or per-user billing. The exceptions are the `anthropic-api` provider, which reads one Anthropic Console key from its runtime home's `.env` ([ADR 0030](adr/0030-anthropic-api-runtime.md)), and the `openai-compatible` provider, which reads one OpenAI-compatible endpoint key from its runtime home's `.env` ([ADR 0033](adr/0033-openai-compatible-runtime.md)). The `codex` and `claude` providers never use an API key.
 - Public Discord access, teams, roles, or quota sharing.
 - Cloud hosting of the Codex credential or project workspace.
 - Agent-run file edits, commits, mutation-capable commands, scheduled or unbounded autonomous task loops, pull-request automation, or CI integration.

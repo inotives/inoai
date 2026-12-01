@@ -5,7 +5,7 @@
 <h1 align="center">inoai</h1>
 
 <p align="center">
-  A local Discord bridge to your own signed-in coding-agent CLI (Codex, Claude Code, or OpenCode) or to the Anthropic API with your own API key.
+  A local Discord bridge to your own signed-in coding-agent CLI (Codex, Claude Code, or OpenCode), or to the Anthropic API or an OpenAI-compatible API with your own API key.
 </p>
 
 <p align="center">
@@ -31,13 +31,14 @@
 
 ## What It Is
 
-inoai is a local personal-agent bridge. It connects a Discord bot to a coding-agent CLI that is already installed and signed in on your machine, or to the Anthropic API, and it keeps operational conversation history and durable agent Memory in local SQLite.
+inoai is a local personal-agent bridge. It connects a Discord bot to a coding-agent CLI that is already installed and signed in on your machine, or to the Anthropic API or an OpenAI-compatible API, and it keeps operational conversation history and durable agent Memory in local SQLite.
 
-By default it drives the CLI you already use instead of calling a model API. Codex runs on your ChatGPT sign-in, Claude Code on your Claude subscription, and OpenCode on whatever provider it is configured with. With the `codex` and `claude` providers, inoai never calls the OpenAI or Anthropic API, and it never loosens the CLI's own permission policy. The separate `anthropic-api` provider calls the Anthropic Messages API directly with a Console API key from the runtime home's `.env`, billed to that key's organization ([ADR 0030](docs/adr/0030-anthropic-api-runtime.md)).
+By default it drives the CLI you already use instead of calling a model API. Codex runs on your ChatGPT sign-in, Claude Code on your Claude subscription, and OpenCode on whatever provider it is configured with. With the `codex` and `claude` providers, inoai never calls the OpenAI or Anthropic API, and it never loosens the CLI's own permission policy. The separate `anthropic-api` provider calls the Anthropic Messages API directly with a Console API key from the runtime home's `.env`, billed to that key's organization ([ADR 0030](docs/adr/0030-anthropic-api-runtime.md)). The separate `openai-compatible` provider runs inoai's own agent loop against an OpenAI-compatible chat completions endpoint, NVIDIA NIM by default. It uses its own key from the runtime home's `.env`, and the endpoint bills or rate-limits that key's account ([ADR 0033](docs/adr/0033-openai-compatible-runtime.md)).
 
 - An `@inoai` mention starts a dedicated Discord thread, and follow-ups in that thread continue the same Agent Session.
 - SQLite records users, sessions, messages, events, approvals, daily Recaps, and shared Memory, with audit fields and soft deletion in each runtime home.
-- A complete, safe Codex command request can show owner-only Discord **Approve** / **Reject** buttons for that one live request. File changes, network or extra permission requests, malformed previews, and Claude/OpenCode prompts still fail closed.
+- A complete, safe Codex command request can show owner-only Discord **Approve** / **Reject** buttons for that one live request. On Codex, Claude, and OpenCode homes, file changes, network or extra permission requests, malformed previews, and Claude/OpenCode prompts still fail closed.
+- On `openai-compatible` homes, the agent reads the project folder without asking. Each file write, edit, and shell command shows the exact change or command on an owner-only Discord card and runs once only after **Approve**. Approved shell commands are not sandboxed ([ADR 0033](docs/adr/0033-openai-compatible-runtime.md)).
 - A silent Daily Memory Review turns each Agent Session's new Messages into a Recap and, when warranted, shared Memory.
 - Owner-only Tasks run once on command or recur on a whole-hour or whole-day interval. Each Task has its own Discord thread and Agent Session.
 - The owner can equip one Role per Agent Instance, a switchable working mode such as a planner or a reviewer, from Discord, the CLI, or the UI. New runtime homes get a catalog of 202 roles converted from [github/awesome-copilot](https://github.com/github/awesome-copilot) ([Credits](#credits)).

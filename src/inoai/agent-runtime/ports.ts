@@ -21,7 +21,14 @@ export type ReviewOptions = { signal?: AbortSignal };
  */
 export type TurnConnections = { mcpServers: Readonly<Record<string, object>>; allowedTools: readonly string[] };
 
-export type TurnOptions = { connections?: TurnConnections };
+/**
+ * The local tool policy for one Turn, for runtimes that run local tools. `chat` allows reads and owner-approved
+ * changes, `task` allows reads and changes inside `writeRoot` only (no shell), and `read-only` allows reads only.
+ * A runtime treats a missing policy as `read-only`, never as `chat`.
+ */
+export type TurnToolPolicy = { mode: "chat" } | { mode: "task"; writeRoot: string } | { mode: "read-only" };
+
+export type TurnOptions = { connections?: TurnConnections; toolPolicy?: TurnToolPolicy };
 
 export type ConnectionStatus = "connected" | "failed" | "needs_auth" | "unknown";
 
@@ -38,22 +45,39 @@ export type RuntimeEvent =
   | { type: "answer"; text: string }
   // One per Turn with connections, when the runtime reports server status. Lists only the Turn's connections, in order.
   | { type: "connection_status"; connections: { name: string; status: ConnectionStatus }[] }
+  // At most one per Turn, before its answer: the number of local tool calls that were refused, rejected, expired, or
+  // failed approval. It carries no tool names or paths.
+  | { type: "tool_denials"; count: number }
   | { type: "usage"; inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; reasoningTokens?: number; costUsd?: number };
 
 export type RuntimeFailureKind = "authentication" | "usage" | "pre_start" | "timed_out" | "cancelled" | "uncertain" | "session_missing" | "context_exhausted";
 
+/**
+ * A failed Turn. `notice` is an optional fixed text from the runtime that replaces the generic notice for `kind`. It
+ * never carries a response body, a URL, or a key.
+ */
 export class RuntimeFailure extends Error {
-  constructor(readonly kind: RuntimeFailureKind, readonly replaySafe = false) {
+  constructor(readonly kind: RuntimeFailureKind, readonly replaySafe = false, readonly notice?: string) {
     super(kind);
   }
 }
 
-/** The frozen request prefix of one Agent Session: the system prompt and tool list as JSON, and the model that froze them. */
+/**
+ * The request prefix stored on one Agent Session's first Turn: the system prompt and tool list as JSON, and the model
+ * that froze them. `anthropic-api` resends it on every Turn; `openai-compatible` keeps it for audit only.
+ */
 export type AgentHistorySession = { systemJson: string; toolsJson: string; model: string };
 
 export type AgentHistoryRole = "user" | "assistant" | "system";
 
-/** One stored message. `contentJson` holds the content blocks exactly as sent or returned. */
+/**
+ * One stored message. The format of `contentJson` is per provider:
+ * - `anthropic-api`: the content blocks exactly as sent or returned.
+ * - `openai-compatible`: a `user` row holds the user message's content string. An `assistant` row holds a JSON array
+ *   of every message the Turn produced, in order: assistant messages (with any `tool_calls`, without
+ *   `reasoning_content`), `tool` result messages (masked, as the model saw them), and any fixed stop stub. Replay
+ *   expands the array back into messages, so no `tool` role is stored.
+ */
 export type AgentHistoryEntry = { role: AgentHistoryRole; model: string | null; contentJson: string };
 
 export type AgentHistoryRow = AgentHistoryEntry & { ordinal: number };
@@ -66,4 +90,29 @@ export interface AgentHistoryStore {
   listHistory(sessionId: number, agentSessionId: string): Promise<AgentHistoryRow[]>;
   /** Appends one Turn's rows after the last ordinal in one transaction. Nothing is written if any row fails. */
   appendHistory(sessionId: number, agentSessionId: string, entries: AgentHistoryEntry[], actor?: string): Promise<void>;
+}
+
+/**
+ * One action that needs owner approval, as shown on the approval card. `command` runs a shell command in `cwd`.
+ * `write` and `edit` change the file at `path`; `diff` is the full unified diff of the change.
+ */
+export type ToolApprovalPreview =
+  | { kind: "command"; command: string; cwd: string }
+  | { kind: "write"; path: string; diff: string }
+  | { kind: "edit"; path: string; diff: string };
+
+/**
+ * The owner's decision. `refused` means no card was posted because the preview cannot be shown safely or completely
+ * (or the transport cannot show cards); the runtime answers the model with its fixed "too large or cannot be shown
+ * safely" text. `rejected`, `expired`, and `failed` mean the action must not run.
+ */
+export type ToolApprovalOutcome = "approved" | "rejected" | "expired" | "failed" | "refused";
+
+/** Provider-neutral owner approval for one tool action. It never exposes the chat transport to the runtime. */
+export interface ToolApprovals {
+  /**
+   * Shows one approval card and waits for the owner. Resolves once. When `signal` aborts first, the card is closed,
+   * the row is marked failed, and the result is `failed`.
+   */
+  request(agentSessionId: string, preview: ToolApprovalPreview, signal: AbortSignal): Promise<ToolApprovalOutcome>;
 }
