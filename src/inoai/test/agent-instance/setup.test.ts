@@ -140,3 +140,77 @@ test("validate prints a value-free warning for an ignored Anthropic API setting"
     assert.equal((result.stdout + result.stderr).includes(key), false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+async function filesContaining(directory: string, text: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) found.push(...await filesContaining(path, text));
+    else if ((await readFile(path, "utf8")).includes(text)) found.push(path);
+  }
+  return found;
+}
+
+test("setup creates an openai-compatible home with no PATH check and the key only in its .env", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inoai-create-openai-"));
+  const key = "nvapi-SETUP-OPENAI-SENTINEL";
+  try {
+    const folder = join(root, "agent");
+    const prompts: Array<[string, boolean]> = [];
+    const values = ["nim", folder, root, "openai-compatible", "", key, "meta/llama-3.3-70b-instruct", "", "fake.token", "123", "456", "789"];
+    const ask = async (prompt: string, secret?: boolean) => { prompts.push([prompt, secret === true]); return values.shift()!; };
+    await createAgent(ask, async () => assert.fail("openai-compatible must not check PATH"));
+    assert.equal(values.length, 0);
+    assert.match(prompts[3]![0], /openai-compatible/);
+    assert.deepEqual(prompts.filter(([, secret]) => secret).map(([prompt]) => prompt),
+      ["OpenAI-compatible API key (hidden; Enter only for a loopback URL): ", "Discord bot token (hidden): "]);
+    assert.equal(prompts.some(([prompt]) => prompt.includes(key)), false);
+    const config = await loadConfiguration(join(folder, ".env"));
+    assert.equal(config.agentProvider, "openai-compatible");
+    assert.equal(config.openAiCompatibleBaseUrl, "https://integrate.api.nvidia.com/v1");
+    assert.equal(config.openAiCompatibleApiKey, key);
+    assert.equal(config.openAiCompatibleModel, "meta/llama-3.3-70b-instruct");
+    assert.equal(config.openAiCompatibleMaxTokens, 16384);
+    assert.deepEqual(await filesContaining(folder, key), [join(folder, ".env")]);
+    assert.deepEqual(await filesContaining(root, key), [join(folder, ".env")]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("setup accepts an empty openai-compatible key only for a loopback base URL", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inoai-create-openai-loopback-"));
+  try {
+    const folder = join(root, "local");
+    const values = ["local", folder, root, "openai-compatible", "http://localhost:11434/v1/", "", "qwen3", "8192", "fake.token", "123", "456", "789"];
+    await createAgent(async () => values.shift()!, async () => assert.fail("openai-compatible must not check PATH"));
+    const config = await loadConfiguration(join(folder, ".env"));
+    assert.equal(config.openAiCompatibleBaseUrl, "http://localhost:11434/v1");
+    assert.equal("openAiCompatibleApiKey" in config, false);
+    assert.equal(config.openAiCompatibleMaxTokens, 8192);
+    assert.doesNotMatch(await readFile(join(folder, ".env"), "utf8"), /OPENAI_COMPATIBLE_API_KEY/);
+    const refused: Array<[string[], RegExp]> = [
+      [["remote", join(root, "remote"), root, "openai-compatible", "https://api.example.test/v1", ""], /key is required unless the base URL is a loopback URL/],
+      [["remote", join(root, "remote"), root, "openai-compatible", "", ""], /key is required unless the base URL is a loopback URL/],
+      [["remote", join(root, "remote"), root, "openai-compatible", "http://api.example.test/v1"], /OPENAI_COMPATIBLE_BASE_URL must be/],
+      [["remote", join(root, "remote"), root, "openai-compatible", "", "nvapi-x", " "], /model ID/],
+      [["remote", join(root, "remote"), root, "openai-compatible", "", "nvapi-x", "m", "0"], /Max tokens must be a positive integer/],
+    ];
+    for (const [answersList, pattern] of refused) {
+      await assert.rejects(createAgent(async () => answersList.shift()!, async () => true), pattern);
+      await assert.rejects(stat(join(root, "remote")), { code: "ENOENT" });
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("validate prints a value-free warning for an ignored OpenAI-compatible setting", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inoai-validate-openai-warning-"));
+  const key = "nvapi-VALIDATE-OPENAI-SENTINEL";
+  try {
+    const folder = join(root, "agent");
+    await createAgent(answers(["demo", folder, root, "codex", "fake.token", "123", "456", "789"]), async () => true);
+    await writeFile(join(folder, ".env"), `${await readFile(join(folder, ".env"), "utf8")}OPENAI_COMPATIBLE_API_KEY=${key}\n`);
+    const result = await execFile(process.execPath, [join(process.cwd(), "dist", "index.js"), "validate", "--dir", folder]);
+    assert.match(result.stderr, /Warning: OPENAI_COMPATIBLE_API_KEY is ignored because AGENT_PROVIDER is not openai-compatible/);
+    assert.match(result.stdout, /configuration is valid/);
+    assert.equal((result.stdout + result.stderr).includes(key), false);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

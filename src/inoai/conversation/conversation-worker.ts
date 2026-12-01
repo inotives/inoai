@@ -24,7 +24,7 @@ const uncertainNotice = "I can't confirm whether that turn completed. I won't re
 export const fixedTurnNotices: readonly string[] = [failureNotice, uncertainNotice];
 const providerNoticeKinds = new Set<RuntimeFailureKind>(["authentication", "usage", "session_missing", "context_exhausted"]);
 // A fixed map keeps an arbitrary stored provider value out of the notice text.
-const providerNames: Record<string, string> = { codex: "a Codex", claude: "a Claude", opencode: "an OpenCode", "anthropic-api": "an Anthropic API" };
+const providerNames: Record<string, string> = { codex: "a Codex", claude: "a Claude", opencode: "an OpenCode", "anthropic-api": "an Anthropic API", "openai-compatible": "an OpenAI-compatible API" };
 
 export function providerMismatchNotice(storedProvider: string, currentDisplayName: string): string {
   const owner = Object.hasOwn(providerNames, storedProvider) ? `${providerNames[storedProvider]} session` : "a session from a different agent provider";

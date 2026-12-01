@@ -179,7 +179,7 @@ function fixedNotices(runtime: AgentRuntime): Set<string> {
   return new Set([
     ...fixedTurnNotices,
     ...providers.flatMap((provider) => kinds.map((kind) => runtimeFailureNotice(kind, provider))),
-    ...["codex", "claude", "opencode", "anthropic-api", "other"].flatMap((stored) => providers.map(({ displayName }) => providerMismatchNotice(stored, displayName))),
+    ...["codex", "claude", "opencode", "anthropic-api", "openai-compatible", "other"].flatMap((stored) => providers.map(({ displayName }) => providerMismatchNotice(stored, displayName))),
     ...providers.map(({ displayName }) => permissionDeclinedNotice(displayName)),
     ...providers.map(({ displayName }) => permissionSkippedNotice(displayName)),
     anthropicApiRefusalNotice,

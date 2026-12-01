@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { ConfigurationError, loadConfiguration, validateConfiguration } from "../../agent-instance/config.js";
+import { ConfigurationError, isLoopbackBaseUrl, loadConfiguration, validateConfiguration, validateOpenAiCompatibleBaseUrl } from "../../agent-instance/config.js";
 import { start } from "../../../index.js";
 import { acquireRuntimeHomeLock, bootstrapRuntimeHome } from "../../agent-instance/runtime-home.js";
 
@@ -99,7 +99,7 @@ test("rejects a malformed Claude model and names unsupported agent providers", (
   for (const provider of ["other", "OpenCode", "opencode "]) {
     assert.throws(() => validateConfiguration({ ...validValues, AGENT_PROVIDER: provider }), (error: unknown) => {
       assert(error instanceof ConfigurationError);
-      assert.match(error.message, /AGENT_PROVIDER must be codex, claude, opencode, or anthropic-api/);
+      assert.match(error.message, /AGENT_PROVIDER must be codex, claude, opencode, anthropic-api, or openai-compatible/);
       return true;
     });
   }
@@ -298,4 +298,97 @@ test("never quotes the API key in a configuration error", () => {
       assert.equal(error.issues.some((issue) => issue.includes(sentinelKey)), false);
       return true;
     });
+});
+
+const openAiKey = "nvapi-OPENAI-COMPATIBLE-SENTINEL";
+const openAi = { ...validValues, AGENT_PROVIDER: "openai-compatible", OPENAI_COMPATIBLE_API_KEY: openAiKey, OPENAI_COMPATIBLE_MODEL: "meta/llama-3.3-70b-instruct" };
+
+function assertIssue(values: Record<string, string>, pattern: RegExp, label: string) {
+  assert.throws(() => validateConfiguration(values), (error: unknown) => {
+    assert(error instanceof ConfigurationError);
+    assert.match(error.message, pattern);
+    assert.equal(error.message.includes(openAiKey), false);
+    return true;
+  }, label);
+}
+
+test("accepts the openai-compatible provider with the NIM base URL and default max tokens", () => {
+  const configuration = validateConfiguration(openAi);
+  assert.equal(configuration.agentProvider, "openai-compatible");
+  assert.equal(configuration.openAiCompatibleBaseUrl, "https://integrate.api.nvidia.com/v1");
+  assert.equal(configuration.openAiCompatibleApiKey, openAiKey);
+  assert.equal(configuration.openAiCompatibleModel, "meta/llama-3.3-70b-instruct");
+  assert.equal(configuration.openAiCompatibleMaxTokens, 16384);
+  assert.equal("openAiCompatibleReasoningEffort" in configuration, false);
+  assert.equal(configuration.warnings, undefined);
+  assert.equal(validateConfiguration({ ...openAi, OPENAI_COMPATIBLE_BASE_URL: "  " }).openAiCompatibleBaseUrl, "https://integrate.api.nvidia.com/v1");
+  assert.equal(validateConfiguration({ ...openAi, OPENAI_COMPATIBLE_BASE_URL: "https://api.example.test/v1/" }).openAiCompatibleBaseUrl, "https://api.example.test/v1");
+  assert.equal(validateConfiguration({ ...openAi, OPENAI_COMPATIBLE_MAX_TOKENS: " 4096 " }).openAiCompatibleMaxTokens, 4096);
+  for (const effort of ["low", "medium", "high"]) {
+    assert.equal(validateConfiguration({ ...openAi, OPENAI_COMPATIBLE_REASONING_EFFORT: effort }).openAiCompatibleReasoningEffort, effort);
+  }
+});
+
+test("validates the openai-compatible base URL without quoting it", () => {
+  assert.equal(validateOpenAiCompatibleBaseUrl(undefined), "https://integrate.api.nvidia.com/v1");
+  assert.equal(validateOpenAiCompatibleBaseUrl("https://host.test/"), "https://host.test");
+  for (const url of ["http://127.0.0.1:8000/v1", "http://localhost:11434/v1/", "http://[::1]:8080/v1"]) {
+    const effective = validateOpenAiCompatibleBaseUrl(url);
+    assert.equal(effective.endsWith("/"), false);
+    assert.equal(isLoopbackBaseUrl(effective), true);
+  }
+  assert.equal(isLoopbackBaseUrl("https://integrate.api.nvidia.com/v1"), false);
+  for (const url of ["http://api.example.test/v1", "http://10.0.0.5/v1", "ftp://host.test/v1", "file:///tmp/x", "not a url",
+    "https://user:pass@host.test/v1", "https://user@host.test/v1", "https://@host.test/v1", "https://host.test/v1?x=1",
+    "https://host.test/v1?", "https://host.test/v1#frag", "https://host.test/v1#"]) {
+    assert.throws(() => validateOpenAiCompatibleBaseUrl(url), (error: unknown) => {
+      assert(error instanceof Error);
+      assert.match(error.message, /^OPENAI_COMPATIBLE_BASE_URL must be an https URL, or an http URL on 127\.0\.0\.1, localhost, or \[::1\]/);
+      assert.equal(error.message.includes(url), false);
+      return true;
+    }, url);
+    assertIssue({ ...openAi, OPENAI_COMPATIBLE_BASE_URL: url }, /OPENAI_COMPATIBLE_BASE_URL must be/, url);
+  }
+});
+
+test("requires an openai-compatible model and a key unless the base URL is loopback", () => {
+  for (const model of [undefined, "", "  "]) {
+    const values: Record<string, string> = { ...openAi };
+    if (model === undefined) delete values.OPENAI_COMPATIBLE_MODEL; else values.OPENAI_COMPATIBLE_MODEL = model;
+    assertIssue(values, /OPENAI_COMPATIBLE_MODEL is required when AGENT_PROVIDER is openai-compatible/, `model ${model}`);
+  }
+  for (const key of ["", "  "]) {
+    assertIssue({ ...openAi, OPENAI_COMPATIBLE_API_KEY: key }, /OPENAI_COMPATIBLE_API_KEY is required unless OPENAI_COMPATIBLE_BASE_URL is a loopback URL/, `key ${key}`);
+  }
+  for (const url of ["http://127.0.0.1:8000/v1", "http://localhost:11434/v1", "http://[::1]:8080/v1"]) {
+    const configuration = validateConfiguration({ ...openAi, OPENAI_COMPATIBLE_API_KEY: "", OPENAI_COMPATIBLE_BASE_URL: url });
+    assert.equal("openAiCompatibleApiKey" in configuration, false);
+  }
+});
+
+test("refuses a bad openai-compatible reasoning effort or max tokens", () => {
+  for (const effort of ["xhigh", "max", "none", "LOW", "minimal"]) {
+    assertIssue({ ...openAi, OPENAI_COMPATIBLE_REASONING_EFFORT: effort }, /OPENAI_COMPATIBLE_REASONING_EFFORT must be low, medium, high, or blank/, effort);
+  }
+  for (const maxTokens of ["0", "-1", "1.5", "abc", "1e4", "99999999999999999999", "+5"]) {
+    assertIssue({ ...openAi, OPENAI_COMPATIBLE_MAX_TOKENS: maxTokens }, /OPENAI_COMPATIBLE_MAX_TOKENS must be a positive integer or blank/, maxTokens);
+  }
+});
+
+test("ignores openai-compatible settings on other homes with a warning that names only the setting", async () => {
+  const stray = { OPENAI_COMPATIBLE_BASE_URL: "http://bad.example.test/?q", OPENAI_COMPATIBLE_API_KEY: openAiKey, OPENAI_COMPATIBLE_MODEL: "m",
+    OPENAI_COMPATIBLE_REASONING_EFFORT: "bogus", OPENAI_COMPATIBLE_MAX_TOKENS: "-3" };
+  for (const provider of ["codex", "claude", "opencode", "anthropic-api"]) {
+    const configuration = validateConfiguration({ ...validValues, AGENT_PROVIDER: provider, ANTHROPIC_API_KEY: provider === "anthropic-api" ? "sk-ant" : "", ...stray });
+    assert.equal(configuration.agentProvider, provider);
+    for (const field of ["openAiCompatibleBaseUrl", "openAiCompatibleApiKey", "openAiCompatibleModel", "openAiCompatibleReasoningEffort", "openAiCompatibleMaxTokens"]) {
+      assert.equal(field in configuration, false);
+    }
+    assert.deepEqual(configuration.warnings, Object.keys(stray).map((key) => `${key} is ignored because AGENT_PROVIDER is not openai-compatible`));
+    assert.equal(JSON.stringify(configuration.warnings).includes(openAiKey), false);
+  }
+  assert.equal("warnings" in validateConfiguration({ ...validValues, OPENAI_COMPATIBLE_API_KEY: "", OPENAI_COMPATIBLE_MODEL: " " }), false);
+  // An openai-compatible home warns about stray anthropic-api settings in the same way.
+  assert.deepEqual(validateConfiguration({ ...openAi, ANTHROPIC_API_KEY: "sk-ant" }).warnings,
+    ["ANTHROPIC_API_KEY is ignored because AGENT_PROVIDER is not anthropic-api"]);
 });

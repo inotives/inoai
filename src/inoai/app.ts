@@ -950,6 +950,9 @@ export async function run(args: string[], suppliedTransport?: ChatTransport, sup
           probeConcurrency = async () => true;
           break;
         }
+        case "openai-compatible":
+          // T-0006 wires the runtime. Until then, startup refuses this provider with fixed text.
+          throw new Error("The openai-compatible provider is not yet available");
       }
     }
   } catch (error) {
