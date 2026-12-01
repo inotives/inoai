@@ -21,7 +21,14 @@ export type ReviewOptions = { signal?: AbortSignal };
  */
 export type TurnConnections = { mcpServers: Readonly<Record<string, object>>; allowedTools: readonly string[] };
 
-export type TurnOptions = { connections?: TurnConnections };
+/**
+ * The local tool policy for one Turn, for runtimes that run local tools. `chat` allows reads and owner-approved
+ * changes, `task` allows reads and changes inside `writeRoot` only (no shell), and `read-only` allows reads only.
+ * A runtime treats a missing policy as `read-only`, never as `chat`.
+ */
+export type TurnToolPolicy = { mode: "chat" } | { mode: "task"; writeRoot: string } | { mode: "read-only" };
+
+export type TurnOptions = { connections?: TurnConnections; toolPolicy?: TurnToolPolicy };
 
 export type ConnectionStatus = "connected" | "failed" | "needs_auth" | "unknown";
 
@@ -38,12 +45,19 @@ export type RuntimeEvent =
   | { type: "answer"; text: string }
   // One per Turn with connections, when the runtime reports server status. Lists only the Turn's connections, in order.
   | { type: "connection_status"; connections: { name: string; status: ConnectionStatus }[] }
+  // At most one per Turn, before its answer: the number of local tool calls that were refused, rejected, expired, or
+  // failed approval. It carries no tool names or paths.
+  | { type: "tool_denials"; count: number }
   | { type: "usage"; inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; reasoningTokens?: number; costUsd?: number };
 
 export type RuntimeFailureKind = "authentication" | "usage" | "pre_start" | "timed_out" | "cancelled" | "uncertain" | "session_missing" | "context_exhausted";
 
+/**
+ * A failed Turn. `notice` is an optional fixed text from the runtime that replaces the generic notice for `kind`. It
+ * never carries a response body, a URL, or a key.
+ */
 export class RuntimeFailure extends Error {
-  constructor(readonly kind: RuntimeFailureKind, readonly replaySafe = false) {
+  constructor(readonly kind: RuntimeFailureKind, readonly replaySafe = false, readonly notice?: string) {
     super(kind);
   }
 }
@@ -53,7 +67,14 @@ export type AgentHistorySession = { systemJson: string; toolsJson: string; model
 
 export type AgentHistoryRole = "user" | "assistant" | "system";
 
-/** One stored message. `contentJson` holds the content blocks exactly as sent or returned. */
+/**
+ * One stored message. The format of `contentJson` is per provider:
+ * - `anthropic-api`: the content blocks exactly as sent or returned.
+ * - `openai-compatible`: a `user` row holds the user message's content string. An `assistant` row holds a JSON array
+ *   of every message the Turn produced, in order: assistant messages (with any `tool_calls`, without
+ *   `reasoning_content`), `tool` result messages (masked, as the model saw them), and any fixed stop stub. Replay
+ *   expands the array back into messages, so no `tool` role is stored.
+ */
 export type AgentHistoryEntry = { role: AgentHistoryRole; model: string | null; contentJson: string };
 
 export type AgentHistoryRow = AgentHistoryEntry & { ordinal: number };
