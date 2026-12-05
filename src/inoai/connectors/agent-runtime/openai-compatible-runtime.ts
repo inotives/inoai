@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { OpenAiCompatibleReasoningEffort } from "../../agent-instance/config.js";
 import { RuntimeFailure, reviewInstructions } from "../../agent-runtime/ports.js";
 import type {
-  AgentHistoryEntry, AgentHistoryStore, AgentRuntime, ReviewOptions, RuntimeEvent, ToolApprovalOutcome, ToolApprovalPreview, ToolApprovals,
+  AgentHistoryEntry, AgentHistoryRow, AgentHistoryStore, AgentRuntime, ReviewOptions, RuntimeEvent, ToolApprovalOutcome, ToolApprovalPreview, ToolApprovals,
   TurnOptions, TurnToolPolicy,
 } from "../../agent-runtime/ports.js";
 import type { AgentSessionResolver } from "./anthropic-api-runtime.js";
@@ -374,7 +374,8 @@ export class OpenAICompatibleRuntime implements AgentRuntime {
 
   // Resolves the inoai Session, writes the audit Session record once, and builds the request messages: one leading
   // system message with the current instructions, the replayed history, then the new user message. Nothing has been
-  // sent yet, so a store failure is a replay-safe pre-start failure.
+  // sent yet, so a store failure is a replay-safe pre-start failure. A stored row that cannot be parsed or fails the
+  // replay shape check would fail every retry the same way, so it is `history_unreadable` and never replayed.
   private async prepare(agentSessionId: string, instructions: string, prompt: string) {
     let inoaiSessionId: number | undefined;
     try {
@@ -383,17 +384,22 @@ export class OpenAICompatibleRuntime implements AgentRuntime {
       throw new RuntimeFailure("pre_start", true);
     }
     if (inoaiSessionId === undefined) throw new RuntimeFailure("session_missing");
+    let rows: AgentHistoryRow[];
     try {
       await this.history.readOrCreateHistorySession(inoaiSessionId, agentSessionId,
         { systemJson: JSON.stringify(instructions), toolsJson: JSON.stringify(localToolDefinitions), model: this.model }, actor);
-      const rows = await this.history.listHistory(inoaiSessionId, agentSessionId);
-      const messages: OpenAICompatibleMessage[] = [{ role: "system", content: instructions }];
-      for (const row of rows) messages.push(...replayRow(row.role, row.contentJson));
-      messages.push({ role: "user", content: prompt });
-      return { inoaiSessionId, messages };
+      rows = await this.history.listHistory(inoaiSessionId, agentSessionId);
     } catch {
       throw new RuntimeFailure("pre_start", true);
     }
+    const messages: OpenAICompatibleMessage[] = [{ role: "system", content: instructions }];
+    try {
+      for (const row of rows) messages.push(...replayRow(row.role, row.contentJson));
+    } catch {
+      throw new RuntimeFailure("history_unreadable");
+    }
+    messages.push({ role: "user", content: prompt });
+    return { inoaiSessionId, messages };
   }
 
   private async store(inoaiSessionId: number, agentSessionId: string, entries: AgentHistoryEntry[]): Promise<void> {

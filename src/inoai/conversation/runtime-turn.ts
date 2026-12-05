@@ -24,6 +24,7 @@ function failureNotice(kind: RuntimeFailure["kind"], { displayName: name, loginH
     case "uncertain": return `${name} turn ended without a confirmed answer. Please send a fresh request.`;
     case "session_missing": return `This thread's ${name} session could not be found. Use /inoai reset to start a new session.`;
     case "context_exhausted": return `This thread's ${name} conversation is too long for the model. Use /inoai reset to start a new session.`;
+    case "history_unreadable": return `This thread's saved ${name} conversation could not be read. Use /inoai reset to start a new session.`;
   }
 }
 

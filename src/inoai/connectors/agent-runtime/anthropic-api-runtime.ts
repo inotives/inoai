@@ -9,7 +9,7 @@ import type {
 
 import type { AnthropicApiEffort } from "../../agent-instance/config.js";
 import { RuntimeFailure, reviewInstructions } from "../../agent-runtime/ports.js";
-import type { AgentHistoryEntry, AgentHistoryStore, AgentRuntime, ReviewOptions, RuntimeEvent } from "../../agent-runtime/ports.js";
+import type { AgentHistoryEntry, AgentHistoryRow, AgentHistorySession, AgentHistoryStore, AgentRuntime, ReviewOptions, RuntimeEvent } from "../../agent-runtime/ports.js";
 
 /** Resolves an Agent Session ID to its inoai `sessions.id`, or `undefined` when no active Session owns it. */
 export type AgentSessionResolver = (agentSessionId: string) => Promise<number | undefined>;
@@ -196,7 +196,8 @@ export class AnthropicApiRuntime implements AgentRuntime {
   }
 
   // Reads the frozen prefix and stored history, and builds this Turn's new rows. Nothing has been sent yet, so a
-  // store failure is a replay-safe pre-start failure.
+  // store failure is a replay-safe pre-start failure. A stored value that cannot be parsed would fail every retry the
+  // same way, so it is `history_unreadable` and never replayed.
   private async prepare(agentSessionId: string, instructions: string, prompt: string) {
     let inoaiSessionId: number | undefined;
     try {
@@ -205,10 +206,16 @@ export class AnthropicApiRuntime implements AgentRuntime {
       throw new RuntimeFailure("pre_start", true);
     }
     if (inoaiSessionId === undefined) throw new RuntimeFailure("session_missing");
+    let frozen: AgentHistorySession;
+    let rows: AgentHistoryRow[];
     try {
-      const frozen = await this.history.readOrCreateHistorySession(inoaiSessionId, agentSessionId,
+      frozen = await this.history.readOrCreateHistorySession(inoaiSessionId, agentSessionId,
         { systemJson: JSON.stringify(instructions), toolsJson: JSON.stringify(anthropicApiTools), model: this.model }, actor);
-      const rows = await this.history.listHistory(inoaiSessionId, agentSessionId);
+      rows = await this.history.listHistory(inoaiSessionId, agentSessionId);
+    } catch {
+      throw new RuntimeFailure("pre_start", true);
+    }
+    try {
       const system = JSON.parse(frozen.systemJson) as string;
       const tools = JSON.parse(frozen.toolsJson) as BetaToolUnion[];
       const messages: BetaMessageParam[] = rows.map((row) => ({ role: row.role, content: JSON.parse(row.contentJson) }) as BetaMessageParam);
@@ -221,7 +228,7 @@ export class AnthropicApiRuntime implements AgentRuntime {
       for (const entry of entries) messages.push({ role: entry.role, content: JSON.parse(entry.contentJson) } as BetaMessageParam);
       return { inoaiSessionId, system, tools, messages, entries };
     } catch {
-      throw new RuntimeFailure("pre_start", true);
+      throw new RuntimeFailure("history_unreadable");
     }
   }
 
