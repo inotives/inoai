@@ -2,10 +2,10 @@
 id: BL-0041
 title: Triage npm audit findings
 type: bug
-status: open
+status: promoted
 created_at: 2026-11-12T16:43:26Z
 source: IP-0007 T-0001 worker handoff
-promoted_to: null
+promoted_to: IP-0011
 ---
 
 # BL-0041: Triage npm audit findings
@@ -26,7 +26,7 @@ promoted_to: null
 
 ## Discussion
 
-- None yet.
+- [2026-12-05] Promoted to IP-0011 (security and hardening) by owner choice during backlog triage.
 
 ## Open questions
 

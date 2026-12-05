@@ -2,10 +2,10 @@
 id: BL-0066
 title: Malformed API history retries without reset guidance
 type: bug
-status: open
+status: promoted
 created_at: 2026-12-01T13:26:44Z
 source: IP-0010 T-0005 reviewer handoff
-promoted_to: null
+promoted_to: IP-0011
 ---
 
 # BL-0066: Malformed API history retries without reset guidance
@@ -30,6 +30,7 @@ The `anthropic-api` and `openai-compatible` runtimes fail with a replay-safe `pr
 ## Discussion
 
 - [2026-12-01] Captured by the project-manager from the T-0005 review follow-ups.
+- [2026-12-05] Promoted to IP-0011 (security and hardening) by owner choice during backlog triage.
 
 ## Open questions
 

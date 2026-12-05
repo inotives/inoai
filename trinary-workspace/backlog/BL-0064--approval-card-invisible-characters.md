@@ -2,10 +2,10 @@
 id: BL-0064
 title: Approval cards accept invisible and overlay characters
 type: bug
-status: open
+status: promoted
 created_at: 2026-12-01T12:58:59Z
 source: IP-0010 T-0004 reviewer handoff
-promoted_to: null
+promoted_to: IP-0011
 ---
 
 # BL-0064: Approval cards accept invisible and overlay characters
@@ -31,6 +31,7 @@ Related cosmetic issue: a click that races an abort gets the transport's generic
 ## Discussion
 
 - [2026-12-01] Captured by the project-manager from the T-0004 review follow-ups.
+- [2026-12-05] Promoted to IP-0011 (security and hardening) by owner choice during backlog triage.
 
 ## Open questions
 
