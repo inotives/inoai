@@ -169,8 +169,11 @@ for (const provider of ["codex", "claude", "opencode"]) test(`Ctrl+C during slow
   let child: ReturnType<typeof spawn> | undefined;
   try {
     await mkdir(bin);
+    // The working folder is a sibling of the agent folder: a claude home refuses one that contains it.
+    const project = join(root, "project");
+    await mkdir(project);
     await writeFile(join(bin, provider), `#!/bin/sh\ntouch '${marker}'\nexec sleep 30\n`, { mode: 0o755 });
-    const values = ["review", folder, root, provider, "fake.token", "123", "456", "789"];
+    const values = ["review", folder, project, provider, "fake.token", "123", "456", "789"];
     await createAgent(async () => values.shift()!, async () => true);
     const entry = fileURLToPath(new URL("../index.js", import.meta.url));
     const port = await freePort();

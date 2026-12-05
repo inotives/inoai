@@ -165,6 +165,8 @@ for (const corruption of corruptions) {
         await runner.stop();
         const [run] = await store.listTaskRuns(task.id);
         assert.equal(run?.failure_detail, "Runtime history_unreadable; replay_safe=false");
+        // The recurring Task stays scheduled: still active, next due one interval after the failed run.
+        assert.deepEqual(await store.getTask(task.id).then((row) => [row?.state, row?.next_due_at]), ["active", run!.completed_at! + 3600]);
         assert.equal(turns, 1);
         assert.equal(requests.count, 0);
         assert.deepEqual(sent, [resetNotice(corruption.provider)]);

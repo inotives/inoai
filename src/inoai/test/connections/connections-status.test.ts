@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -138,9 +138,12 @@ test("/inoai status ends with the Connections line on a Claude home", async () =
   const directory = await mkdtemp(join(tmpdir(), "inoai-connections-status-app-"));
   try {
     const home = await bootstrapRuntimeHome(directory);
+    // A claude home needs a working folder that does not contain the runtime home.
+    await mkdir(join(directory, "project"));
     await writeFile(home.envFile, ["DISCORD_BOT_TOKEN=unused", "DISCORD_GUILD_ID=guild", "DISCORD_OWNER_USER_ID=owner",
       "DISCORD_STATUS_CHANNEL_ID=status", "CHAT_PROVIDER=discord", "AGENT_PROVIDER=claude", "MEMORY_REVIEW_TIME=06:00",
-      "MEMORY_REVIEW_MAX_CHARS=20000", "AGENT_INSTANCE_ID=agent-test", `GITHUB_TOKEN=${secret}`, `DOCS_KEY=${secret}`].join("\n"));
+      "MEMORY_REVIEW_MAX_CHARS=20000", "AGENT_INSTANCE_ID=agent-test", `GITHUB_TOKEN=${secret}`, `DOCS_KEY=${secret}`,
+      `PROJECT_DIRECTORY=${join(directory, "project")}`].join("\n"));
     const instance = await start(directory);
     try {
       const session = await instance.store.createSession({ user_id: instance.owner.id, transport: "discord", workspace_id: "guild",

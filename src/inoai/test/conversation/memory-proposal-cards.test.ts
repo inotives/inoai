@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -86,7 +86,9 @@ async function openHarness(directory: string) {
 async function withHarness(run: (harness: Harness) => Promise<void>): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), "inoai-memory-cards-"));
   try {
-    await writeFile((await bootstrapRuntimeHome(directory)).envFile, env);
+    // A claude home needs a working folder that does not contain the runtime home.
+    await mkdir(join(directory, "project"));
+    await writeFile((await bootstrapRuntimeHome(directory)).envFile, `${env}\nPROJECT_DIRECTORY=${join(directory, "project")}`);
     const harness = await openHarness(directory);
     try { await run(harness); } finally { await harness.close(); }
   } finally {

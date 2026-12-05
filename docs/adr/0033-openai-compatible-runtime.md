@@ -130,6 +130,7 @@ No failure carries a response body, a URL, or the key.
 - A network error or 5xx before any output, with no tool run → `pre_start`, replay-safe.
 - An `error` event on a 200 stream before any choice delta is treated as an HTTP error with its numeric code. After a choice delta it is `uncertain`.
 - Idle timeout → `timed_out`.
+- A stored `agent_history` row that cannot be parsed or fails the replay shape check → `history_unreadable`, not replay-safe (IP-0011). The Turn fails once, with no replay retry: "This thread's saved OpenAI-compatible API conversation could not be read. Use /inoai reset to start a new session." A store read failure, such as SQLite busy, stays `pre_start`, replay-safe.
 - Anything after stream output, or after any tool ran → `uncertain`.
 
 A failure is replay-safe only when the stream produced no output and no tool ran in this Turn (D9). This holds for `pre_start` and `timed_out` alike.
