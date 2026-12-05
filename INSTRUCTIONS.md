@@ -479,11 +479,11 @@ The home runs different threads in parallel without a concurrency probe. Turns i
 - A write card shows the path and a full unified diff. For a new file, every line shows as added. An edit card shows the path and the replacement diff.
 - **Approve** runs that exact action once. **Reject** declines it. The card expires after 15 minutes.
 - Before a write runs, inoai checks that the file did not change after the preview. If it did, the write is refused with `Refused: the file changed after the preview.`
-- A preview is refused with no card when the card would be over 1,900 characters, holds a control character or three backticks in a row, or contains a value-shaped secret or a command credential. The model is told to make smaller edits or a simpler command.
+- A preview is refused with no card when the card would be over 1,900 characters, holds a control, format, or invisible character, a braille blank (U+2800), an overlay combining mark such as U+0336, three or more combining marks in a row, or three backticks in a row, or contains a value-shaped secret or a command credential. Emoji with U+FE0F, such as ❤️ and keycaps, are refused because U+FE0F is default-ignorable. The model is told to make smaller edits or a simpler command.
 - One card is open at a time per Turn. After a Reject, an expiry, or a failed approval, the other write, edit, and shell calls of the same model response are refused with no card. Reads still run.
 - When a Turn with a refused, rejected, or expired action still answers, inoai posts one note after the answer: `Some tool actions were not run (refused, rejected, or expired). The answer was written without them.`
 - SQLite stores only the fixed summary `Local tool approval (preview shown only in Discord)` and the outcome.
-- `/inoai cancel` or `/inoai reset` closes an open card. A later click answers "This approval request is no longer available."
+- `/inoai cancel` or `/inoai reset` closes an open card. A later click, or a click that races the close, answers "This approval request is no longer available."
 - When inoai stops, an open card stays open. The next start marks it failed and edits it to `A saved approval could not be resumed after restart. This card cannot approve anything. Please make a fresh request.`
 - During shutdown, a chat Turn whose approval was refused may make one more model request before it is cancelled.
 
