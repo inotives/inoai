@@ -164,10 +164,11 @@ Before any tool result reaches the model or storage, value-shaped secrets that m
 
 - `Bearer <token>`, in any letter case;
 - `sk-…` and `gh[opurs]_…` keys;
+- provider keys: NIM `nvapi-…`, Google `AIza…`, Slack `xox[abprs]-…`, AWS `AKIA…` and `ASIA…` access key IDs, and GitHub `github_pat_…` tokens (IP-0011);
 - JWT-shaped tokens;
 - `-----BEGIN … PRIVATE KEY-----` blocks, up to the matching END line.
 
-Other key shapes, such as NIM `nvapi-…` keys, are not masked. The keyword heuristic in `secretLike` (`token =`, `password:`) is not used. It matches ordinary code, and masking those lines would break `edit_file` matches. An `edit_file` whose `old_string` includes `[redacted]` does not match, and the model is told so.
+Other key shapes are not masked. The keyword heuristic in `secretLike` (`token =`, `password:`) is not used. It matches ordinary code, and masking those lines would break `edit_file` matches. An `edit_file` whose `old_string` includes `[redacted]` does not match, and the model is told so.
 
 ### Shell
 
@@ -209,7 +210,7 @@ History uses the existing append-only `agent_history_sessions` and `agent_histor
 
 - Tool arguments are stored verbatim: approved commands, paths, and full write contents. A secret that the model writes into a file or a command is stored.
 - Tool results are stored after masking, exactly as the model saw them. Only value-shaped secrets are masked. A secret in another shape, such as `password = hunter2`, is stored.
-- inoai's own configuration handling never writes the API key to SQLite. But masking does not cover every key shape: NIM `nvapi-…` keys do not match `secretValue` and are not masked. When an approved shell command or a file read prints a key, that output is stored verbatim in `agent_history` and sent to the endpoint. The mention rule does not prevent this: it is a guard, not a sandbox, and a command such as `cat ../.inoai*/.e*` passes it.
+- inoai's own configuration handling never writes the API key to SQLite. But masking covers only the key shapes listed under Masking. When an approved shell command or a file read prints a key in another shape, that output is stored verbatim in `agent_history` and sent to the endpoint. The mention rule does not prevent this: it is a guard, not a sandbox, and a command such as `cat ../.inoai*/.e*` passes it.
 
 Accepted masking and search deviations:
 
