@@ -2,10 +2,10 @@
 id: BL-0069
 title: Mask NVIDIA and other provider API key shapes in tool output
 type: bug
-status: open
+status: promoted
 created_at: 2026-12-01T14:05:45Z
 source: IP-0010 T-0007 review and feature acceptance
-promoted_to: null
+promoted_to: IP-0011
 ---
 
 # BL-0069: Mask NVIDIA and other provider API key shapes in tool output
@@ -28,6 +28,7 @@ promoted_to: null
 ## Discussion
 
 - [2026-12-01] Captured by the project-manager at IP-0010 acceptance. The owner decides whether to fix it before merging.
+- [2026-12-05] Promoted to IP-0011 (security and hardening) by owner choice during backlog triage.
 
 ## Open questions
 

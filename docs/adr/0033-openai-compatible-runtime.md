@@ -130,6 +130,7 @@ No failure carries a response body, a URL, or the key.
 - A network error or 5xx before any output, with no tool run → `pre_start`, replay-safe.
 - An `error` event on a 200 stream before any choice delta is treated as an HTTP error with its numeric code. After a choice delta it is `uncertain`.
 - Idle timeout → `timed_out`.
+- A stored `agent_history` row that cannot be parsed or fails the replay shape check → `history_unreadable`, not replay-safe (IP-0011). The Turn fails once, with no replay retry: "This thread's saved OpenAI-compatible API conversation could not be read. Use /inoai reset to start a new session." A store read failure, such as SQLite busy, stays `pre_start`, replay-safe.
 - Anything after stream output, or after any tool ran → `uncertain`.
 
 A failure is replay-safe only when the stream produced no output and no tool ran in this Turn (D9). This holds for `pre_start` and `timed_out` alike.
@@ -164,10 +165,11 @@ Before any tool result reaches the model or storage, value-shaped secrets that m
 
 - `Bearer <token>`, in any letter case;
 - `sk-…` and `gh[opurs]_…` keys;
+- provider keys: NIM `nvapi-…`, Google `AIza…`, Slack `xox[abprs]-…`, AWS `AKIA…` and `ASIA…` access key IDs, and GitHub `github_pat_…` tokens (IP-0011);
 - JWT-shaped tokens;
 - `-----BEGIN … PRIVATE KEY-----` blocks, up to the matching END line.
 
-Other key shapes, such as NIM `nvapi-…` keys, are not masked. The keyword heuristic in `secretLike` (`token =`, `password:`) is not used. It matches ordinary code, and masking those lines would break `edit_file` matches. An `edit_file` whose `old_string` includes `[redacted]` does not match, and the model is told so.
+Other key shapes are not masked. The keyword heuristic in `secretLike` (`token =`, `password:`) is not used. It matches ordinary code, and masking those lines would break `edit_file` matches. An `edit_file` whose `old_string` includes `[redacted]` does not match, and the model is told so.
 
 ### Shell
 
@@ -184,7 +186,7 @@ Other key shapes, such as NIM `nvapi-…` keys, are not masked. The keyword heur
 - **Port.** The runtime calls a provider-neutral `ToolApprovals` port: `request(agentSessionId, preview, signal)` returns `approved`, `rejected`, `expired`, `failed`, or `refused`. It never sees Discord.
 - **Relay.** `LocalToolApprovalRelay` (`transport/`) posts the card. It checks the owner, the workspace, the conversation, the card message, and an active Session with `agent_provider = 'openai-compatible'` and the matching Agent Session ID. It uses the `inoai:approval:<uuid>:approve|reject` button IDs and a 15-minute expiry. A home has one provider, so it has one approval handler: the Codex relay or this one.
 - **Card text.** A shell card shows the exact command and the working folder, plus "Runs with your full user permissions; not sandboxed. Background processes keep running after it returns." A write card shows the path and a full unified diff; for a new file, every line shows as added. An edit card shows the path and the replacement diff.
-- **Preview rule.** No card is posted, and the call is refused, when the card text is over 1,900 characters; any field holds `\r` or a control or format character other than `\n` and `\t`; the text holds three or more backticks in a row; the text matches `secretValue`; a command matches the URL-credential or `--token`-style flag rules; or the conversation cannot show cards. The model gets `Refused: the change is too large or cannot be shown safely for approval. Make smaller edits.` For a command, the text is `Refused: the command is too large or cannot be shown safely for approval. Use a shorter, simpler command.`
+- **Preview rule.** No card is posted, and the call is refused, when the card text is over 1,900 characters; any field holds `\r` or a control or format character other than `\n` and `\t`; any field holds a default-ignorable code point (such as U+3164), U+2800, an overlay combining mark (U+0334–U+0338, U+20D2–U+20D3, U+20E5–U+20E6), or three or more combining marks in a row (so emoji with U+FE0F, such as ❤️ and keycaps, are refused, because U+FE0F is default-ignorable); the text holds three or more backticks in a row; the text matches `secretValue`; a command matches the URL-credential or `--token`-style flag rules; or the conversation cannot show cards. The model gets `Refused: the change is too large or cannot be shown safely for approval. Make smaller edits.` For a command, the text is `Refused: the command is too large or cannot be shown safely for approval. Use a shorter, simpler command.`
 - **Outcomes.** Approved runs the exact previewed action once, under the M7 checks. Rejected, expired, or failed runs nothing, and the model gets a fixed refusal.
 - **Records.** The `approvals` row holds the fixed summary `Local tool approval (preview shown only in Discord)`, the outcome, and the actor `runtime:openai-compatible`. The archived card message body is `Local tool approval card`. The command, path, and diff reach SQLite only through `agent_history`.
 - **Denial note.** When a chat Turn with any blocked, refused, rejected, or expired tool call still answers, the worker posts one fixed note after the answer: `Some tool actions were not run (refused, rejected, or expired). The answer was written without them.` It never names tools or paths. Ordinary tool failures, such as a missing file or invalid arguments, do not count. Task Runs post no denial note.
@@ -209,7 +211,7 @@ History uses the existing append-only `agent_history_sessions` and `agent_histor
 
 - Tool arguments are stored verbatim: approved commands, paths, and full write contents. A secret that the model writes into a file or a command is stored.
 - Tool results are stored after masking, exactly as the model saw them. Only value-shaped secrets are masked. A secret in another shape, such as `password = hunter2`, is stored.
-- inoai's own configuration handling never writes the API key to SQLite. But masking does not cover every key shape: NIM `nvapi-…` keys do not match `secretValue` and are not masked. When an approved shell command or a file read prints a key, that output is stored verbatim in `agent_history` and sent to the endpoint. The mention rule does not prevent this: it is a guard, not a sandbox, and a command such as `cat ../.inoai*/.e*` passes it.
+- inoai's own configuration handling never writes the API key to SQLite. But masking covers only the key shapes listed under Masking. When an approved shell command or a file read prints a key in another shape, that output is stored verbatim in `agent_history` and sent to the endpoint. The mention rule does not prevent this: it is a guard, not a sandbox, and a command such as `cat ../.inoai*/.e*` passes it.
 
 Accepted masking and search deviations:
 

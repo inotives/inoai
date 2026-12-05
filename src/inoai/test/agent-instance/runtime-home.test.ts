@@ -25,7 +25,7 @@ import { start } from "../../../index.js";
 import { openDatabase, withMaintenanceDatabase } from "../../connectors/persistence/sqlite/legacy-database.js";
 import { createSqliteOperationalStore } from "../../connectors/persistence/sqlite/operational-store.js";
 import { composeTurnPrompt } from "../../conversation/prompt-context.js";
-import { manageMemory, manageAllowlist } from "../../app.js";
+import { manageMemory, manageAllowlist, validate } from "../../app.js";
 
 async function temporaryDeployment(): Promise<string> {
   return mkdtemp(join(tmpdir(), "inoai-test-"));
@@ -505,6 +505,57 @@ test("the executable validates --connect-dir without connecting", async () => {
     await assert.rejects(stat(join(deployment, ".inoai-connect", "inoai.lock")));
   } finally {
     await rm(deployment, { recursive: true, force: true });
+  }
+});
+
+const claudeEnv = validEnv.replace("AGENT_PROVIDER=codex", "AGENT_PROVIDER=claude");
+const claudeWorkingFolderIssue = "PROJECT_DIRECTORY must be a folder that does not contain the runtime home on a claude home; set it in .env to your project folder";
+const refusesWorkingFolder = (error: unknown) => error instanceof Error && error.message.includes(claudeWorkingFolderIssue);
+
+test("a claude home whose working folder contains the runtime home is refused by validate and startup", async () => {
+  const deployment = await temporaryDeployment();
+  const executable = fileURLToPath(new URL("../../../index.js", import.meta.url));
+  const outside = await mkdtemp(join(tmpdir(), "inoai-outside-"));
+  try {
+    const home = await bootstrapRuntimeHome(deployment);
+    const link = join(outside, "deployment-link");
+    await symlink(deployment, link);
+    // Unset (the runtime home's parent), the parent itself, a symlink to the parent, and the runtime home itself.
+    for (const projectLine of ["", `PROJECT_DIRECTORY=${deployment}`, `PROJECT_DIRECTORY=${link}`, `PROJECT_DIRECTORY=${home.directory}`]) {
+      await writeFile(home.envFile, `${claudeEnv}\n${projectLine}\n`);
+      await assert.rejects(validate(deployment), refusesWorkingFolder, projectLine);
+      await assert.rejects(start(deployment), refusesWorkingFolder, projectLine);
+      await assert.rejects(stat(home.lockFile), "startup refuses before the Runtime Home Lock");
+      const child = spawn(process.execPath, [executable, "validate"], { cwd: deployment });
+      let stderr = "";
+      child.stderr.on("data", (chunk) => { stderr += chunk; });
+      const [code] = await once(child, "exit");
+      assert.equal(code, 1, projectLine);
+      assert.ok(stderr.includes(claudeWorkingFolderIssue), stderr);
+      assert.equal(stderr.includes(deployment) || stderr.includes(link) || stderr.includes("token"), false, "the message prints no .env value");
+    }
+  } finally {
+    await rm(deployment, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
+});
+
+test("a claude home with a separate PROJECT_DIRECTORY and a codex home without one validate and start", async () => {
+  const deployment = await temporaryDeployment();
+  const project = await mkdtemp(join(tmpdir(), "inoai-project-"));
+  try {
+    const home = await bootstrapRuntimeHome(deployment);
+    for (const env of [`${claudeEnv}\nPROJECT_DIRECTORY=${project}\n`, validEnv,
+      // A PROJECT_DIRECTORY that does not exist keeps its earlier behaviour: validate does not check it.
+      `${claudeEnv}\nPROJECT_DIRECTORY=${join(project, "missing")}\n`]) {
+      await writeFile(home.envFile, env);
+      await validate(deployment);
+      const instance = await start(deployment);
+      await instance.release();
+    }
+  } finally {
+    await rm(deployment, { recursive: true, force: true });
+    await rm(project, { recursive: true, force: true });
   }
 });
 

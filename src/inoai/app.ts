@@ -9,7 +9,7 @@ import { ClaudeRuntime, removeLeftoverMcpConfigDirs } from "./connectors/agent-r
 import { CodexAppServer } from "./connectors/agent-runtime/codex-app-server.js";
 import { CodexRuntime } from "./connectors/agent-runtime/codex-runtime.js";
 import { probeClaudeConcurrency, probeCodexConcurrency } from "./connectors/agent-runtime/concurrency-probe.js";
-import { loadConfiguration } from "./agent-instance/config.js";
+import { assertClaudeWorkingFolder, loadConfiguration } from "./agent-instance/config.js";
 import type { UserRecord } from "./connectors/persistence/sqlite/legacy-database.js";
 import type { MemoryKind, MemoryRecord } from "./memory/ports.js";
 import { ConversationWorker } from "./conversation/conversation-worker.js";
@@ -84,6 +84,8 @@ export function createCodexRuntime(server: CodexAppServer): CodexRuntime {
 export async function validate(launchDirectory = process.cwd(), connectDirectory?: string) {
   const runtimeHome = await bootstrapRuntimeHome(launchDirectory, connectDirectory);
   const configuration = await loadConfiguration(runtimeHome.envFile);
+  // validate and start share this check, so startup refuses before the Runtime Home Lock and the Discord login.
+  await assertClaudeWorkingFolder(configuration, runtimeHome.directory);
   return { runtimeHome, configuration };
 }
 

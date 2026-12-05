@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -256,7 +256,9 @@ test("a Session from another provider is refused without a runtime call until re
   const directory = await mkdtemp(join(tmpdir(), "inoai-worker-mismatch-"));
   try {
     const home = await bootstrapRuntimeHome(directory);
-    await writeFile(home.envFile, env.replace("AGENT_PROVIDER=codex", "AGENT_PROVIDER=claude"));
+    // A claude home needs a working folder that does not contain the runtime home.
+    await mkdir(join(directory, "project"));
+    await writeFile(home.envFile, `${env.replace("AGENT_PROVIDER=codex", "AGENT_PROVIDER=claude")}\nPROJECT_DIRECTORY=${join(directory, "project")}`);
     const instance = await startWithTestStore(directory);
     const old = createSession(instance.database, { user_id: instance.owner.id, transport: "discord", workspace_id: "guild",
       parent_conversation_id: "channel", conversation_id: "thread-a", initiating_external_message_id: "m1",

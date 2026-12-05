@@ -50,7 +50,9 @@ export type RuntimeEvent =
   | { type: "tool_denials"; count: number }
   | { type: "usage"; inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; reasoningTokens?: number; costUsd?: number };
 
-export type RuntimeFailureKind = "authentication" | "usage" | "pre_start" | "timed_out" | "cancelled" | "uncertain" | "session_missing" | "context_exhausted";
+export type RuntimeFailureKind = "authentication" | "usage" | "pre_start" | "timed_out" | "cancelled" | "uncertain" | "session_missing" | "context_exhausted"
+  // A stored history row or frozen prefix that cannot be parsed or fails the replay shape check. Never replay-safe.
+  | "history_unreadable";
 
 /**
  * A failed Turn. `notice` is an optional fixed text from the runtime that replaces the generic notice for `kind`. It

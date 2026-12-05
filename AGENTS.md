@@ -79,7 +79,7 @@ conditions, actions, and expected results clearly.
 - Preserve the configured CLI's skills, MCP servers, sandbox, and approval policy. Never silently elevate permissions.
 - Every bot ignores bot-authored messages. Cross-agent mentions inside a thread are not handoffs.
 - Keep secrets out of SQLite, logs, Discord, UI data, and committed files.
-- Exception: on `openai-compatible` homes, `agent_history` stores tool arguments verbatim (approved commands, paths, and write contents) and tool results with only value-shaped secrets masked (ADR 0033). inoai's own configuration handling never writes API keys to SQLite, but a key that an approved command or a file read prints is stored there; NIM `nvapi-` keys are not masked.
+- Exception: on `openai-compatible` homes, `agent_history` stores tool arguments verbatim (approved commands, paths, and write contents) and tool results with only value-shaped secrets masked (ADR 0033). inoai's own configuration handling never writes API keys to SQLite, but a key that an approved command or a file read prints is stored there unless it matches a masked key shape (`nvapi-`, `sk-`, and the other shapes in ADR 0033 "Masking").
 - Do not modify global Codex, Claude, or OpenCode configuration as part of this project.
 
 ## Handoff

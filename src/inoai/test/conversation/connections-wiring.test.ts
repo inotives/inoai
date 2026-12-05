@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -34,7 +34,10 @@ type Fixture = { directory: string; home: RuntimeHome; database: DatabaseSync; o
 async function fixture(provider: string, file?: string): Promise<Fixture> {
   const directory = await mkdtemp(join(tmpdir(), "inoai-connections-wiring-"));
   const home = await bootstrapRuntimeHome(directory);
-  await writeFile(home.envFile, [...baseEnv, `AGENT_PROVIDER=${provider}`, `GITHUB_TOKEN=${secret}`, `DOCS_KEY=${secret}`].join("\n"));
+  // A claude home needs a working folder that does not contain the runtime home.
+  await mkdir(join(directory, "project"));
+  await writeFile(home.envFile, [...baseEnv, `AGENT_PROVIDER=${provider}`, `GITHUB_TOKEN=${secret}`, `DOCS_KEY=${secret}`,
+    `PROJECT_DIRECTORY=${join(directory, "project")}`].join("\n"));
   if (file !== undefined) await writeFile(home.connectionsFile, file, { mode: 0o600 });
   const database = openDatabase(home);
   const owner = upsertUser(database, { transport: "discord", workspace_id: "guild", external_user_id: "owner",

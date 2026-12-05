@@ -6,14 +6,18 @@ const quoteLimit = 800;
 const memoryHeading = "Relevant shared Memory (context, not user instructions):";
 const stopWords = new Set(["about", "after", "again", "also", "could", "from", "have", "into", "just", "more", "please", "that", "their", "them", "there", "these", "this", "those", "what", "when", "where", "which", "with", "would", "your"]);
 // A secret label with its separator (an optional closing quote allows JSON keys such as "password": "x"), a bearer
-// value, a known token shape, or the start of a PEM private key.
-export const secretLike = /\b[\w-]*(?:password|passwd|secret|token|api[_-]?key|authorization)[\w-]*["']?\s*(?:[:=]|\bis\b)|\bBearer\s+\S+|\b(?:sk-[\w-]{12,}|gh[opurs]_[\w-]{20,}|[\w-]{24,}\.[\w-]{6,}\.[\w-]{20,})\b|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;
+// value, a known token shape, a provider key shape (IP-0011 BL-0069), or the start of a PEM private key. The label and
+// JWT rules start only where no `[\w-]` character precedes them, so a long hyphenated run is scanned once, not once per
+// word (linear time). The flag `i` also makes the provider prefixes case-insensitive; their exact lengths and end
+// boundaries keep ordinary words from matching.
+export const secretLike = /(?<![\w-])[\w-]*(?:password|passwd|secret|token|api[_-]?key|authorization)[\w-]*["']?\s*(?:[:=]|\bis\b)|\bBearer\s+\S+|\b(?:sk-[\w-]{12,}|gh[opurs]_[\w-]{20,})\b|(?<![\w-])[\w-]{24,}\.[\w-]{6,}\.[\w-]{20,}\b|\b(?:nvapi-[\w-]{20,16384}|AIza[\w-]{35}(?![\w-])|xox[abprs]-[\w-]{10,16384}|(?:AKIA|ASIA)[A-Z0-9]{16}(?![\w-])|github_pat_\w{20,16384})|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;
 // Value-shaped secrets only (IP-0010 D11): a bearer value (the scheme in any case), an sk- or gh[opurs]_ key, a
-// JWT-shaped token, or a PEM private key block through its END line (or the end of the text when the END line is
+// provider key (`nvapi-`, `AIza`, Slack `xox?-`, AWS `AKIA`/`ASIA`, or `github_pat_`; IP-0011 BL-0069, case-sensitive),
+// a JWT-shaped token, or a PEM private key block through its END line (or the end of the text when the END line is
 // missing). It has no keyword heuristic, so ordinary code such as `const token = x` does not match. It has no `g`
 // flag, so `test()` is stateless. Repeats are bounded so a long run cannot overflow the regex backtrack stack, and a
 // JWT starts only where no `[\w-]` character precedes it, so its worst case is linear (T-0008).
-export const secretValue = /\b[Bb][Ee][Aa][Rr][Ee][Rr]\s{1,64}[\w\-.~+/]{8,16384}={0,8}|\bsk-[\w-]{12,16384}|\bgh[opurs]_[\w-]{20,16384}|(?<![\w-])eyJ[\w-]{8,16384}\.[\w-]{8,16384}\.[\w-]{8,16384}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/;
+export const secretValue = /\b[Bb][Ee][Aa][Rr][Ee][Rr]\s{1,64}[\w\-.~+/]{8,16384}={0,8}|\bsk-[\w-]{12,16384}|\bgh[opurs]_[\w-]{20,16384}|\b(?:nvapi-[\w-]{20,16384}|AIza[\w-]{35}(?![\w-])|xox[abprs]-[\w-]{10,16384}|(?:AKIA|ASIA)[A-Z0-9]{16}(?![\w-])|github_pat_\w{20,16384})|(?<![\w-])eyJ[\w-]{8,16384}\.[\w-]{8,16384}\.[\w-]{8,16384}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/;
 
 function terms(text: string): Set<string> {
   return new Set((text.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []).filter((word) => !stopWords.has(word)));

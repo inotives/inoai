@@ -731,11 +731,11 @@ test("an unresolved Agent Session is session_missing; a closed runtime refuses r
   } finally { await s.f.cleanup(); }
 });
 
-test("a malformed stored row fails pre_start before any request", async () => {
+test("a malformed stored row fails history_unreadable before any request and is not replay-safe", async () => {
   const s = await setup([]);
   s.history.rows.push({ role: "assistant", model, contentJson: JSON.stringify([{ type: "text", text: "anthropic shape" }]), ordinal: 1 });
   try {
-    assert.deepEqual(failureOf(await collect(s.runtime.runTurn(s.sessionId, "go", chat))), { kind: "pre_start", replaySafe: true });
+    assert.deepEqual(failureOf(await collect(s.runtime.runTurn(s.sessionId, "go", chat))), { kind: "history_unreadable", replaySafe: false });
     assert.equal(s.bodies.length, 0);
   } finally { await s.f.cleanup(); }
 });

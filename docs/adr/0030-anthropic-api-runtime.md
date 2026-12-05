@@ -88,6 +88,7 @@ Notices are fixed text. They never include SDK error messages, response bodies, 
 - 401 and 403 → `authentication`, with a notice to check `ANTHROPIC_API_KEY` and restart.
 - 429 and `billing_error` → `usage`. A low-credit error that the API sends as a plain 400 shows the generic `uncertain` notice instead. The live check confirms which shape the API uses.
 - Connection errors and 5xx (including 529) before the Turn's first stream event → `pre_start`, replay-safe.
+- A stored `agent_history` row or frozen prefix that cannot be parsed → `history_unreadable`, not replay-safe (IP-0011). The Turn fails once, with no replay retry: "This thread's saved Anthropic API conversation could not be read. Use /inoai reset to start a new session." A store read failure, such as SQLite busy, stays `pre_start`, replay-safe.
 - Any error after the first stream event, including in a continuation → `uncertain`, not replay-safe.
 - No stream event for 300 seconds → `timed_out`. A long silent thinking phase at high effort could trip it (BL-0043).
 - The refusal, `max_tokens`, and authentication notices, and every failure notice, are excluded from Memory Review.

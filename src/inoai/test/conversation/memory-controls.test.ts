@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -55,7 +55,9 @@ const reviewRuntime = () => {
 async function withInstance(fn: (instance: Awaited<ReturnType<typeof start>>, directory: string) => Promise<void>): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), "inoai-memory-controls-"));
   try {
-    await writeFile((await bootstrapRuntimeHome(directory)).envFile, env);
+    // A claude home needs a working folder that does not contain the runtime home.
+    await mkdir(join(directory, "project"));
+    await writeFile((await bootstrapRuntimeHome(directory)).envFile, `${env}\nPROJECT_DIRECTORY=${join(directory, "project")}`);
     const instance = await start(directory);
     try { await fn(instance, directory); } finally { await instance.release(); }
   } finally { await rm(directory, { recursive: true, force: true }); }

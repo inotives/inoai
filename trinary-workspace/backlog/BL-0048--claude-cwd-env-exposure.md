@@ -2,10 +2,10 @@
 id: BL-0048
 title: Claude CLI working folder may expose a runtime home's .env
 type: bug
-status: open
+status: promoted
 created_at: 2026-11-12T17:43:26Z
 source: IP-0007 plan review and plan non-goal
-promoted_to: null
+promoted_to: IP-0011
 ---
 
 # BL-0048: Claude CLI working folder may expose a runtime home's .env
@@ -30,7 +30,7 @@ Also tidy the optional README:36 wording: state the no-permission-loosening prom
 
 ## Discussion
 
-- None yet.
+- [2026-12-05] Promoted to IP-0011 (security and hardening) by owner choice during backlog triage.
 
 ## Open questions
 

@@ -573,7 +573,7 @@ test("redaction covers values on the next line, spanning matches, JSON keys, and
 
 test("every provider's fixed notices and the legacy redaction body are excluded, whatever the current runtime", async () => {
   await withArchive(async ({ database, session, add }) => {
-    const kinds: RuntimeFailureKind[] = ["authentication", "usage", "pre_start", "timed_out", "cancelled", "uncertain", "session_missing", "context_exhausted"];
+    const kinds: RuntimeFailureKind[] = ["authentication", "usage", "pre_start", "timed_out", "cancelled", "uncertain", "session_missing", "context_exhausted", "history_unreadable"];
     const missing = join(tmpdir(), "inoai-missing-cli");
     const providers = [createCodexRuntime({} as never), new ClaudeRuntime({ executable: missing }), new OpenCodeRuntime({ executable: missing })];
     const notices = [
@@ -595,7 +595,7 @@ test("every provider's fixed notices and the legacy redaction body are excluded,
 
 test("the openai-compatible fixed texts are excluded on any home, whatever the current runtime", async () => {
   await withArchive(async ({ database, session, add }) => {
-    const kinds: RuntimeFailureKind[] = ["authentication", "usage", "pre_start", "timed_out", "cancelled", "uncertain", "session_missing", "context_exhausted"];
+    const kinds: RuntimeFailureKind[] = ["authentication", "usage", "pre_start", "timed_out", "cancelled", "uncertain", "session_missing", "context_exhausted", "history_unreadable"];
     const identity = new OpenAICompatibleRuntime({ client: { streamChat: () => { throw new Error("unused"); } },
       history: {} as never, resolveSessionId: async () => undefined, approvals: { request: async () => "failed" },
       runtimeHomePath: tmpdir(), model: "m", maxTokens: 1 });
@@ -606,6 +606,8 @@ test("the openai-compatible fixed texts are excluded on any home, whatever the c
       openAiCompatibleAuthenticationNotice,
       openAiCompatibleRequestRejectedNotice,
       openAiCompatibleContextNotice,
+      // The unreadable-history notice for the other API runtime comes from the fixed provider list.
+      "This thread's saved Anthropic API conversation could not be read. Use /inoai reset to start a new session.",
       ...openAiCompatibleStopNotices,
       ...Object.values(openAiCompatibleStubs),
       toolDenialNote,

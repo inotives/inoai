@@ -36,7 +36,9 @@ const closedText = "Local tool approval is no longer available. No action was ru
 const sandboxLine = "Runs with your full user permissions; not sandboxed. Background processes keep running after it returns.";
 
 // `\n` and `\t` are allowed only in multi-line fields, which are always inside a fenced block.
-const unsafeCharacter = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+// Also refused: default-ignorable code points (such as U+3164), U+2800, overlay combining marks, and 3 or more
+// combining marks in a row. Every alternative is bounded, so the check stays linear-time.
+const unsafeCharacter = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\u0334-\u0338\u20D2\u20D3\u20E5\u20E6]|\p{M}{3}/u;
 const fenceBreak = /`{3,}/;
 
 function safeLine(value: string): boolean {
@@ -52,8 +54,10 @@ function fenced(language: string, value: string): string {
 }
 
 /**
- * The card text for one preview, or undefined when the preview rule (B3) refuses it: an unsafe or format character,
- * a run of three or more backticks, a `secretValue` match, a command credential, or text over 1,900 characters.
+ * The card text for one preview, or undefined when the preview rule (B3) refuses it: a control, format, line or
+ * paragraph separator, or default-ignorable character, U+2800, an overlay combining mark (U+0334–U+0338,
+ * U+20D2–U+20D3, U+20E5–U+20E6), three or more combining marks in a row, a run of three or more backticks,
+ * a `secretValue` match, a command credential, or text over 1,900 characters.
  */
 export function localToolApprovalCard(preview: ToolApprovalPreview): string | undefined {
   let text: string;
@@ -136,7 +140,14 @@ export class LocalToolApprovalRelay implements ToolApprovals {
     this.pending.clear();
   }
 
-  async handleClick(click: ButtonClick): Promise<void> {
+  async handleClick(input: ButtonClick): Promise<void> {
+    // The catch path below must not answer a click a second time.
+    let answered = false;
+    const click: ButtonClick = {
+      ...input,
+      replyEphemeral: (text) => { answered = true; return input.replyEphemeral(text); },
+      updateMessage: (text, buttons) => { answered = true; return input.updateMessage(text, buttons); },
+    };
     const match = approvalCardPattern.exec(click.customId);
     if (!match) { await click.replyEphemeral("Approval card unavailable."); return; }
     const pending = this.pending.get(match[1]!);
@@ -163,6 +174,7 @@ export class LocalToolApprovalRelay implements ToolApprovals {
         await this.finish(pending, match[2] === "approve" ? "approved" : "rejected", click);
       }
     } catch {
+      if (answered) return;
       await this.finish(pending, "failed", click).catch(() => click.replyEphemeral("Approval failed. No action was approved."));
     }
   }
@@ -194,7 +206,11 @@ export class LocalToolApprovalRelay implements ToolApprovals {
   }
 
   private async finish(pending: PendingTool, state: Decision, click?: ButtonClick): Promise<void> {
-    if (!this.pending.has(pending.token) || pending.finishing) return;
+    if (!this.pending.has(pending.token) || pending.finishing) {
+      // A click that raced an abort, expiry, or close still gets an answer.
+      if (click) await click.replyEphemeral(unavailable);
+      return;
+    }
     pending.finishing = true;
     pending.resolving = true;
     clearTimeout(pending.timer);

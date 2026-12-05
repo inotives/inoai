@@ -972,7 +972,9 @@ test("Claude startup failure happens before any external connection and releases
     // An empty PATH makes the installed `claude` unavailable without running the real CLI.
     process.env.PATH = directory;
     const home = await bootstrapRuntimeHome(directory);
-    await writeFile(home.envFile, validEnv.replace("AGENT_PROVIDER=codex", "AGENT_PROVIDER=claude"));
+    // A claude home needs a working folder that does not contain the runtime home.
+    await mkdir(join(directory, "project"));
+    await writeFile(home.envFile, `${validEnv.replace("AGENT_PROVIDER=codex", "AGENT_PROVIDER=claude")}\nPROJECT_DIRECTORY=${join(directory, "project")}`);
     process.chdir(directory);
     const fake = new FakeClient();
     let loggedIn = false;
@@ -1068,7 +1070,9 @@ async function withFakeClaude(status: unknown, fn: (directory: string, home: Awa
     process.env.HOME = join(directory, "home");
     delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
     const home = await bootstrapRuntimeHome(directory);
-    await writeFile(home.envFile, validEnv.replace("AGENT_PROVIDER=codex", "AGENT_PROVIDER=claude"));
+    // A claude home needs a working folder that does not contain the runtime home.
+    await mkdir(join(directory, "project"));
+    await writeFile(home.envFile, `${validEnv.replace("AGENT_PROVIDER=codex", "AGENT_PROVIDER=claude")}\nPROJECT_DIRECTORY=${join(directory, "project")}`);
     process.chdir(directory);
     await fn(directory, home);
   } finally {

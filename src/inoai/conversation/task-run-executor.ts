@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { mkdir, open, readdir, realpath, lstat } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
+import { RuntimeFailure } from "../agent-runtime/ports.js";
 import type { AgentRuntime } from "../agent-runtime/ports.js";
 import type { RuntimeHome } from "../agent-instance/runtime-home.js";
 import type { TaskOperationsStore } from "../connectors/persistence/sqlite/operational-store.js";
@@ -8,7 +9,7 @@ import type { TaskRecord } from "../connectors/persistence/sqlite/legacy-databas
 import type { OperationalStore } from "../persistence/operational-store.js";
 import type { ChatTransport } from "../transport/ports.js";
 import { resumeAgentSession, startAgentSession } from "./agent-session.js";
-import { addUsage, recordUsage, type Usage } from "./runtime-turn.js";
+import { addUsage, recordUsage, runtimeFailureNotice, type Usage } from "./runtime-turn.js";
 import { composeTaskMemorySection } from "./prompt-context.js";
 import type { ConversationWorker } from "./conversation-worker.js";
 import { InvalidRoleError } from "../roles/role-file.js";
@@ -217,6 +218,20 @@ export class TaskRunExecutor {
           const sessionId = active.folder?.task.session_id;
           if (sessionId !== undefined) await this.store.createEvent({ session_id: sessionId, message_id: null, event_type: "turn_failed",
             detail: "reason=connections_invalid" }, "task-runtime").catch(() => undefined);
+          if (active.folder) await writeTaskRunResult(this.home.directory, active.folder.task, { id: runId, startedAt: active.startedAt },
+            { state: "failed", endedAt, failure: notice }).catch(() => undefined);
+          if (conversationId) await this.transport.sendMessage(conversationId, notice).catch(() => undefined);
+        }
+        return;
+      }
+      if (error instanceof RuntimeFailure && error.kind === "history_unreadable") {
+        // The stored history cannot be read; only a session reset fixes it. The schedule stays, as for other failures.
+        if (!active.cancelled && await this.store.failTaskRun(runId, "Runtime history_unreadable; replay_safe=false", endedAt, "task-runtime")) {
+          ended = true;
+          const notice = runtimeFailureNotice("history_unreadable", this.runtime);
+          const sessionId = active.folder?.task.session_id;
+          if (sessionId !== undefined) await this.store.createEvent({ session_id: sessionId, message_id: null, event_type: "turn_failed",
+            detail: "reason=history_unreadable" }, "task-runtime").catch(() => undefined);
           if (active.folder) await writeTaskRunResult(this.home.directory, active.folder.task, { id: runId, startedAt: active.startedAt },
             { state: "failed", endedAt, failure: notice }).catch(() => undefined);
           if (conversationId) await this.transport.sendMessage(conversationId, notice).catch(() => undefined);

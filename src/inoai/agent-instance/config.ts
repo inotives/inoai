@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { readFile, realpath } from "node:fs/promises";
+import { dirname, isAbsolute, relative, sep } from "node:path";
 
 import { normalizeTimeZone } from "../tasks/schedule.js";
 
@@ -232,6 +232,27 @@ export function parseEnvText(text: string): Record<string, string> {
     if (separator > 0 && !line.startsWith("#")) values[line.slice(0, separator).trim()] = line.slice(separator + 1).trim();
   }
   return values;
+}
+
+export const claudeWorkingFolderIssue = "PROJECT_DIRECTORY must be a folder that does not contain the runtime home on a claude home; set it in .env to your project folder";
+
+/**
+ * Refuses a claude home whose working folder is the runtime home or contains it, because the Claude CLI's read tools
+ * could then read the home's `.env`. The working folder is PROJECT_DIRECTORY, or the runtime home's parent when it is
+ * unset. Real paths are compared, so symlinks are followed. A PROJECT_DIRECTORY that does not exist is not checked here.
+ * The message never includes a path or another value.
+ */
+export async function assertClaudeWorkingFolder(configuration: Configuration, runtimeHomeDirectory: string): Promise<void> {
+  if (configuration.agentProvider !== "claude") return;
+  let workingFolder: string;
+  try {
+    workingFolder = await realpath(configuration.projectDirectory ?? dirname(runtimeHomeDirectory));
+  } catch {
+    return;
+  }
+  const fromWorkingFolder = relative(workingFolder, await realpath(runtimeHomeDirectory));
+  const outside = fromWorkingFolder === ".." || fromWorkingFolder.startsWith(`..${sep}`) || isAbsolute(fromWorkingFolder);
+  if (!outside) throw new ConfigurationError([claudeWorkingFolderIssue]);
 }
 
 export async function loadConfiguration(envFile: string): Promise<Configuration> {

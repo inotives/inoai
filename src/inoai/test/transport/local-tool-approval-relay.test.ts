@@ -114,6 +114,26 @@ test("the preview rule refuses unsafe or oversize previews", () => {
   assert(localToolApprovalCard({ kind: "edit", path: "auth.ts", diff: "+const token = readToken();\n" }));
 });
 
+test("the preview rule refuses invisible letters, braille blanks, overlay marks, and combining-mark runs in every field", () => {
+  const unsafe = { hangulFiller: "a\u3164b", brailleBlank: "a\u2800b", overlay: "a\u0336b", markRun: "a\u0301\u0302\u0303b" };
+  for (const [name, value] of Object.entries(unsafe)) {
+    const previews: ToolApprovalPreview[] = [
+      { kind: "command", command: `echo ${value}`, cwd: "/tmp" },
+      { kind: "command", command: "ls", cwd: `/tmp/${value}` },
+      { kind: "edit", path: `notes-${value}.txt`, diff: "+x\n" },
+      { kind: "write", path: "notes.txt", diff: `+${value}\n` },
+    ];
+    for (const preview of previews) assert.equal(localToolApprovalCard(preview), undefined, `${name}: ${JSON.stringify(preview)}`);
+  }
+});
+
+test("the preview rule accepts accented Latin and CJK text", () => {
+  for (const value of ["café", "cafe\u0301", "e\u0323\u0302", "日本語の中文"]) {
+    assert(localToolApprovalCard({ kind: "command", command: `echo ${value}`, cwd: `/tmp/${value}` }), value);
+    assert(localToolApprovalCard({ kind: "edit", path: `notes-${value}.txt`, diff: `+${value}\n` }), value);
+  }
+});
+
 test("local tool cards approve once and handle reject, expiry, and wrong clicks", async () => {
   const directory = await mkdtemp(join(tmpdir(), "inoai-local-approval-"));
   try {
@@ -218,6 +238,59 @@ test("aborting a request fails its row and closes its card; a later click is una
       await relay.handleClick(late.input);
       assert.deepEqual(late.replies, ["This approval request is no longer available."]);
       assert.deepEqual(states(database), ["failed"]);
+    } finally { relay.close(); database.close(); }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("a click that races an abort gets the unavailable reply", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "inoai-local-approval-race-"));
+  try {
+    const { database } = await setup(directory);
+    const discord = new FakeDiscord();
+    const store = createSqliteOperationalStore(database);
+    const controller = new AbortController();
+    let abortOnRead = false;
+    // The abort lands while the click handler waits for its session read.
+    const racing = Object.assign(Object.create(store), {
+      getSession: async (id: number) => {
+        const session = await store.getSession(id);
+        if (abortOnRead) { abortOnRead = false; controller.abort(); }
+        return session;
+      },
+    }) as typeof store;
+    const relay = new LocalToolApprovalRelay(racing, discord.transport(), owner);
+    try {
+      const waiting = relay.request("oc-session-1", { kind: "command", command: "npm test", cwd: directory }, controller.signal);
+      await until(() => discord.cards.length === 1 && pendingCards(database) === 1);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      abortOnRead = true;
+      const raced = click(discord.cards[0]!, "card-1", "approve");
+      await relay.handleClick(raced.input);
+      assert.equal(await waiting, "failed");
+      assert.deepEqual(raced.replies, ["This approval request is no longer available."]);
+      assert.deepEqual(raced.updates, []);
+      assert.deepEqual(states(database), ["failed"]);
+    } finally { relay.close(); database.close(); }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("a failed card update after Approve sends no second reply", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "inoai-local-approval-update-"));
+  try {
+    const { database } = await setup(directory);
+    const discord = new FakeDiscord();
+    const relay = new LocalToolApprovalRelay(createSqliteOperationalStore(database), discord.transport(), owner);
+    try {
+      const waiting = relay.request("oc-session-1", { kind: "command", command: "npm test", cwd: directory }, new AbortController().signal);
+      await until(() => discord.cards.length === 1 && pendingCards(database) === 1);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const approve = click(discord.cards[0]!, "card-1", "approve", {
+        async updateMessage() { throw new Error("Discord update failed"); },
+      });
+      await relay.handleClick(approve.input);
+      assert.equal(await waiting, "approved");
+      assert.deepEqual(states(database), ["approved"]);
+      assert.deepEqual(approve.replies, []);
     } finally { relay.close(); database.close(); }
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
