@@ -68,6 +68,10 @@ beside the code they cover in `test/` folders.
 ```text
 inoai/
 ├── AGENTS.md                         # contributor and coding-agent guidance
+├── CLAUDE.md                         # loads AGENTS.md for Claude Code
+├── skills-lock.json                  # pinned versions of the repository skills
+├── .agents/skills/                   # trinary-agents, trinary-rapid, trinary-tweak
+├── .claude/skills/                   # symlinks to .agents/skills/ for Claude Code
 ├── CONTEXT.md                        # domain language
 ├── INSTRUCTIONS.md                   # setup, commands, and operations
 ├── README.md                         # overview and docs map

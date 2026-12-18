@@ -1319,7 +1319,7 @@ npm run typecheck
 npm run build
 ```
 
-For each phase, follow the workflow in [AGENTS.md](AGENTS.md): start a feature branch, approve the plan, split it into Trinary tasks, and use an independent worker and reviewer before integrated acceptance.
+For each phase, follow the feature workflow in [AGENTS.md](AGENTS.md): start a feature branch and use the repository's trinary skill (`trinary-agents`, `trinary-rapid`, or `trinary-tweak` in `.agents/skills/`) for the plan, review, and acceptance.
 
 For the source layout and module boundaries, see
 [docs/repository-structure.md](docs/repository-structure.md).

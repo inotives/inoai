@@ -4,19 +4,31 @@ Use this file as the first routing guide when working in this repository.
 
 inoai is a local TypeScript bridge between a chat transport and a coding-agent runtime. V1 uses Discord with Codex CLI (the owner's ChatGPT sign-in) or, from Phase 5a, Claude CLI (the owner's Claude subscription sign-in), or, from Phase 5b, OpenCode (its configured provider; free OpenCode Zen today), or, from IP-0007, the Anthropic Messages API (`anthropic-api`, with a Console API key in the runtime home's `.env`), or, from IP-0010, any OpenAI-compatible chat completions endpoint (`openai-compatible`, NVIDIA NIM by default, with its key in the runtime home's `.env`). The `codex` and `claude` providers never use the OpenAI or Anthropic API or an API key ([ADR 0030](docs/adr/0030-anthropic-api-runtime.md), [ADR 0033](docs/adr/0033-openai-compatible-runtime.md)).
 
-## Trinary Agents workflow
+## Feature workflow
 
-Use the installed `trinary-agents` skill for the active Agent Tasks phase. Its
-`trinary-workspace/` holds the approved feature plan, task briefs, statuses,
-dashboard, and append-only handoffs; these stay local and ignored. Only
-`trinary-workspace/backlog/` is committed so the team can share backlog items.
-The feature and task READMEs are the source of truth for this phase.
+Feature work uses the trinary skills in `.agents/skills/`: `trinary-agents` for
+multi-task features, `trinary-rapid` for small ones, and `trinary-tweak` for
+interactive polish. Claude Code loads them through the symlinks in
+`.claude/skills/`. Each `SKILL.md` defines the process. These points are
+specific to this repository:
 
-The project-manager selects one dependency-free task at a time, changes task
-status, and records handoffs. A worker implements only the assigned scope and
-returns evidence. An independent reviewer checks the diff and returns a
-verdict. The project-manager processes the verdict before selecting the next
-task. Follow the skill's task cycle and human acceptance gate.
+- Use this repository's copies: `trinary-agents`, not a plugin's
+  `trinary-agents:trinary-agents`, and the same for the other two. A plugin or
+  personal install can be a different version. The records here must match the
+  version pinned in `skills-lock.json`.
+- `trinary-workspace/` holds the plans, progress logs, and reports. It stays
+  local and ignored. Only `trinary-workspace/backlog/` is committed, so the
+  team can share backlog items.
+- A code feature's `## Verify` section includes `npm run typecheck`,
+  `npm run architecture:check`, and `npm test`, plus a command that proves the
+  feature end to end when one exists.
+- Tell subagents not to commit, push, or edit workspace records.
+- If a subagent launch is denied, do not work around it. Ask the human how to
+  do the review.
+- Records made before the repository copies were added (IP-0001 to IP-0011,
+  RF-0001 to RF-0003, and TW-0001) use the older format
+  (`tasks/*/handoffs/`, `dashboard.html`, no `## Verify` section). They are
+  history: do not convert or edit them.
 
 ## Source of truth
 
@@ -25,7 +37,7 @@ task. Follow the skill's task cycle and human acceptance gate.
 - Read `docs/implementation-phases.md` before implementation work.
 - Read `docs/sqlite-schema.md` before changing persistence.
 - Read `CONTEXT.md` for domain terms and `docs/archived/plan-review.md` for accepted historical decisions; check the current ADRs for authoritative decisions.
-- For the Agent Tasks phase, read the approved feature and task READMEs in `trinary-workspace/` before changing code.
+- For feature work, read the approved plan in `trinary-workspace/` before changing code.
 - For SPA UI decisions, also read `docs/archived/spa-agent-ui-phase-plan.md`, `docs/adr/0021-health-timeline-history.md`, and `docs/adr/0026-ui-writes-tasks-directly.md`.
 - For chat-proposed Tasks, read `docs/adr/0027-chat-proposed-tasks.md`.
 - For Roles and the Equipped Role, read `docs/adr/0031-equippable-roles.md`.
@@ -33,13 +45,6 @@ task. Follow the skill's task cycle and human acceptance gate.
 - For the `openai-compatible` runtime, its local tools, and tool approvals, read `docs/adr/0033-openai-compatible-runtime.md`.
 - Do not start live SPA data-bound tasks until the fixture-driven prototype has
   explicit human approval in its task handoff.
-
-## Task workflow
-
-Before starting a Trinary task, read its README, check `depends_on` and
-`status`, and read the latest handoffs. The project-manager owns workflow
-records. Workers and reviewers return handoff content without changing task
-status, dependencies, or canonical handoff files.
 
 ## Architecture
 
@@ -63,14 +68,14 @@ status, dependencies, or canonical handoff files.
 
 ## Technical English
 
-Use short, direct sentences in planning documents, tasks, handoffs, ADRs, and
+Use short, direct sentences in planning documents, tasks, progress logs, ADRs, and
 agent instructions. Use one term for one concept. Prefer active voice and
 common words. Keep paths, identifiers, and command names exact. State
 conditions, actions, and expected results clearly.
 
 ## Working rules
 
-- Follow the project-local Trinary skill for its workflow records and role boundaries.
+- Follow the repository's trinary skill for its workflow records and role boundaries.
 - Keep edits scoped to the assigned task. Do not overwrite another agent's work unless the task explicitly requires it.
 - Prefer project-local commands and documentation over global memory.
 - Treat SQLite as the durable source of truth. Preserve audit fields and use soft deletion; do not introduce physical deletes for persisted records.
@@ -82,19 +87,11 @@ conditions, actions, and expected results clearly.
 - Exception: on `openai-compatible` homes, `agent_history` stores tool arguments verbatim (approved commands, paths, and write contents) and tool results with only value-shaped secrets masked (ADR 0033). inoai's own configuration handling never writes API keys to SQLite, but a key that an approved command or a file read prints is stored there unless it matches a masked key shape (`nvapi-`, `sk-`, and the other shapes in ADR 0033 "Masking").
 - Do not modify global Codex, Claude, or OpenCode configuration as part of this project.
 
-## Handoff
-
-The project-manager records timestamped handoffs in the assigned Trinary task's
-`handoffs/` folder. Keep them append-only. If blocked, record the reason and
-the needed human action in a project-manager handoff.
-
 ## Project phase workflow
 
-1. Start a phase on a feature branch. Use the Trinary skill to clarify material decisions and record the approved plan.
-2. Split the plan into dependency-tracked tasks. Set only tasks with completed dependencies to `ready`.
-3. Dispatch one worker and one independent reviewer per task. The project-manager records their handoffs and status changes.
-4. Run the integrated acceptance checks after all tasks are done. Record the human's final acceptance separately.
-5. Do not push, merge, or publish without the user's explicit request.
+1. Start a phase on a feature branch. Use the trinary skill to clarify material decisions and record the approved plan.
+2. Follow the skill's steps for tasks, verification, review, and the human's acceptance.
+3. Do not push, merge, or publish without the user's explicit request.
 
 ## Coding guidelines
 

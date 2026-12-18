@@ -79,7 +79,8 @@ For Claude, OpenCode, the Anthropic API, skills, Roles, Connections, Tasks, the 
 | [docs/adr/](docs/adr/) | Architecture decision records. |
 | [docs/sqlite-schema.md](docs/sqlite-schema.md) | Runtime SQLite schema. |
 | [docs/postgres-local.md](docs/postgres-local.md) | Advanced PostgreSQL tools. |
-| [AGENTS.md](AGENTS.md) | Contributor and coding-agent guidelines. |
+| [AGENTS.md](AGENTS.md) | Contributor and coding-agent guidelines. `CLAUDE.md` loads it for Claude Code. |
+| [.agents/skills/](.agents/skills/) | Repository trinary skills (`trinary-agents`, `trinary-rapid`, `trinary-tweak`) for feature work, pinned in `skills-lock.json` and linked from `.claude/skills/`. |
 
 Deferred after V1: Slack and Telegram adapters; Internet UI access and cross-instance Memory sharing; multi-step Task loops and calendar schedules; cross-machine backups and Windows/Linux release packages.
 
