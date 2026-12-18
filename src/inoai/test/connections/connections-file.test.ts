@@ -254,6 +254,7 @@ test("connections validate and list work offline, print no values, and never ope
 });
 
 test("Claude and anthropic-api homes use connections; other providers ignore them", () => {
+  // The UI read model keeps the opposite list (CONNECTIONS_IGNORED_PROVIDERS); both must cover every provider.
   assert.deepEqual(["claude", "anthropic-api", "codex", "opencode", "openai-compatible", "antigravity"].map(connectionsApply),
     [true, true, false, false, false, false]);
 });
@@ -261,8 +262,9 @@ test("Claude and anthropic-api homes use connections; other providers ignore the
 test("anthropic-api homes refuse stdio, non-https URLs, and headers other than Authorization: Bearer ${NAME}", () => {
   const api = (connection: unknown) => () => checkProviderRules(file, parseConnections(file, withConnection(connection)), "anthropic-api");
   rejects(api({ type: "stdio", command: "node" }), /connection "app" is stdio; Anthropic API homes support only http connections/);
-  rejects(api({ type: "http", url: "http://sentinel-url.example/mcp" }), /connection "app" url must start with https:\/\/ on Anthropic API homes/);
-  rejects(api({ type: "http", url: "${DOCS_API_KEY}" }), /url must start with https:\/\//);
+  rejects(api({ type: "http", url: "http://sentinel-url.example/mcp" }), /connection "app" url must be written starting with https:\/\/ on Anthropic API homes/);
+  rejects(api({ type: "http", url: "${DOCS_API_KEY}" }), /url must be written starting with https:\/\//);
+  rejects(api({ type: "http", url: "https://x.example/mcp", headers: { Authorization: "Bearer ${A}", authorization: "Bearer ${B}" } }), /only one Authorization header/);
   rejects(api({ type: "http", url: "https://x.example/mcp", headers: { "X-Api": "${DOCS_API_KEY}" } }), /headers may hold only Authorization on Anthropic API homes/);
   rejects(api({ type: "http", url: "https://x.example/mcp", headers: { Authorization: "Basic ${DOCS_API_KEY}" } }), /headers Authorization must be "Bearer \$\{NAME\}"/);
   rejects(api({ type: "http", url: "https://x.example/mcp", headers: { Authorization: "Bearer ${A}${B}" } }), /headers Authorization must be/);

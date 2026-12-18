@@ -366,3 +366,20 @@ test("an anthropic-api home with an empty file passes no connections", async () 
     assert.deepEqual(calls.map((call) => call.options), [{ toolPolicy: { mode: "chat" } }]);
   } finally { await f.release(); }
 });
+
+test("a D4 violation edited in after startup fails an anthropic-api chat Turn and Task Run with connections_invalid", async () => {
+  const f = await fixture("anthropic-api", apiFile, apiEnv);
+  try {
+    await writeFile(f.home.connectionsFile, JSON.stringify({ version: 1, connections: { docs: { type: "http", url: "http://mcp.example.com/mcp" } } }));
+    const calls: Call[] = [];
+    const notice = "The connections file connections.json is invalid: connection \"docs\" url must be written starting with https:// on Anthropic API homes. Fix it, then send a fresh request.";
+    const chat = await runChat(f, "anthropic-api", fakeRuntime(calls));
+    assert.deepEqual(calls, []);
+    assert.deepEqual(chat.replies, [notice]);
+    assert.deepEqual(events(f, chat.sessionId, "turn_failed").map((row) => row.detail), ["reason=connections_invalid"]);
+    const task = await runTask(f, "anthropic-api", fakeRuntime(calls));
+    assert.deepEqual(calls, []);
+    assert.equal(task.run.state, "failed");
+    assert.deepEqual(task.sent, [notice]);
+  } finally { await f.release(); }
+});

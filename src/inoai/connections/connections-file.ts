@@ -178,8 +178,11 @@ export function checkProviderRules(file: string, connections: Connection[], prov
   for (const connection of connections) {
     const where = `connection "${connection.name}"`;
     if (connection.type === "stdio") throw new InvalidConnectionsError(file, `${where} is stdio; Anthropic API homes support only http connections`);
-    if (!/^https:\/\//i.test(connection.url)) throw new InvalidConnectionsError(file, `${where} url must start with https:// on Anthropic API homes`);
-    for (const [key, value] of Object.entries(connection.headers ?? {})) {
+    // Checked on the text as written, so the scheme can never come from a .env value.
+    if (!/^https:\/\//i.test(connection.url)) throw new InvalidConnectionsError(file, `${where} url must be written starting with https:// on Anthropic API homes`);
+    const headers = Object.entries(connection.headers ?? {});
+    if (headers.length > 1) throw new InvalidConnectionsError(file, `${where} headers may hold only one Authorization header on Anthropic API homes`);
+    for (const [key, value] of headers) {
       if (key.toLowerCase() !== "authorization") throw new InvalidConnectionsError(file, `${where} headers may hold only Authorization on Anthropic API homes`);
       if (!apiAuthorizationValue.test(value)) throw new InvalidConnectionsError(file, `${where} headers Authorization must be "Bearer \${NAME}" on Anthropic API homes`);
     }

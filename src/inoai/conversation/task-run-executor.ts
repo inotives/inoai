@@ -131,7 +131,7 @@ export class TaskRunExecutor {
       conversationId ??= await this.openTaskThread(task, runId);
       // The run uses the role equipped when it starts; a later switch applies from the next run.
       const role = await prepareTurnRole(this.store, this.home.rolesDirectory, session.id);
-      // Connections are read once per run, like the role. Only Claude homes use them.
+      // Connections are read once per run, like the role. Claude and anthropic-api homes use them (ADR 0035).
       const connections = await prepareTurnConnections(this.home, this.agentProvider);
       active.sessionId = session.agent_session_id.startsWith("pending:")
         ? await startAgentSession(this.store, this.runtime, session.id, this.home, role.block)

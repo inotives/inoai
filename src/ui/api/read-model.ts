@@ -419,7 +419,9 @@ async function readRoleList(rolesDirectory: string): Promise<UiRole[]> {
   return Promise.all(entries.map((entry) => entry.valid ? readUiRole(rolesDirectory, entry.id) : invalidRole(entry.id, entry.reason ?? "invalid role")));
 }
 
-// Providers that ignore connections.json (ADR 0032, ADR 0035). A provider not listed here is read with its own rules.
+// Providers that ignore connections.json (ADR 0032, ADR 0035): every known provider not in `connectionProviders`
+// (connections-file.ts). Keep the two lists in step. A provider not listed here, including a home with no Session yet
+// ("unknown"), is read with its own rules.
 const CONNECTIONS_IGNORED_PROVIDERS = new Set(["codex", "opencode", "openai-compatible", "antigravity"]);
 const CONNECTION_STATUSES = new Set(["connected", "failed", "needs_auth", "unknown"]);
 
