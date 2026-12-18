@@ -7,6 +7,7 @@ import { fixedTurnNotices, providerMismatchNotice } from "../conversation/conver
 import { completeMemoryReview, createEvent, createMemory, createMemoryReview, listMemories, listPendingMemoryProposals, maxReviewProposals, messagesForMemoryReview, softDeleteMemory, storeReviewProposals } from "../connectors/persistence/sqlite/legacy-database.js";
 import type { MemoryProposalRecord, MemoryRecord, MemoryReviewRecord, MessageRecord, ReviewProposalDraft, ReviewProposalSkip } from "../connectors/persistence/sqlite/legacy-database.js";
 import { openCodeAuthenticationNotice } from "../connectors/agent-runtime/opencode-runtime.js";
+import { antigravityAuthenticationNotice } from "../connectors/agent-runtime/antigravity-runtime.js";
 import { anthropicApiAuthenticationNotice, anthropicApiMaxTokensNotice, anthropicApiRefusalNotice } from "../connectors/agent-runtime/anthropic-api-runtime.js";
 import {
   openAiCompatibleAuthenticationNotice, openAiCompatibleContextNotice, openAiCompatibleRequestRejectedNotice, openAiCompatibleStopNotices,
@@ -174,6 +175,7 @@ const providerNotices: Array<Pick<AgentRuntime, "displayName" | "loginHint" | "a
   { displayName: "OpenCode", loginHint: "opencode auth login", authenticationNotice: openCodeAuthenticationNotice },
   { displayName: "Anthropic API", loginHint: "ANTHROPIC_API_KEY", authenticationNotice: anthropicApiAuthenticationNotice },
   { displayName: "OpenAI-compatible API", loginHint: "OPENAI_COMPATIBLE_API_KEY", authenticationNotice: openAiCompatibleAuthenticationNotice },
+  { displayName: "Antigravity", loginHint: "agy", authenticationNotice: antigravityAuthenticationNotice },
 ];
 // The body recoverLegacyApprovals (database.ts) gives an old approval prompt.
 const legacyRedactedBody = "Legacy approval request redacted";
@@ -185,7 +187,7 @@ function fixedNotices(runtime: AgentRuntime): Set<string> {
   return new Set([
     ...fixedTurnNotices,
     ...providers.flatMap((provider) => kinds.map((kind) => runtimeFailureNotice(kind, provider))),
-    ...["codex", "claude", "opencode", "anthropic-api", "openai-compatible", "other"].flatMap((stored) => providers.map(({ displayName }) => providerMismatchNotice(stored, displayName))),
+    ...["codex", "claude", "opencode", "anthropic-api", "openai-compatible", "antigravity", "other"].flatMap((stored) => providers.map(({ displayName }) => providerMismatchNotice(stored, displayName))),
     ...providers.map(({ displayName }) => permissionDeclinedNotice(displayName)),
     ...providers.map(({ displayName }) => permissionSkippedNotice(displayName)),
     anthropicApiRefusalNotice,

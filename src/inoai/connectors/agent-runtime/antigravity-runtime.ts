@@ -1,10 +1,13 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-import { RuntimeFailure } from "../../agent-runtime/ports.js";
-import type { AgentRuntime, RuntimeEvent, TurnOptions, TurnToolPolicy } from "../../agent-runtime/ports.js";
+import { RuntimeFailure, reviewInstructions } from "../../agent-runtime/ports.js";
+import type { AgentRuntime, ReviewOptions, RuntimeEvent, TurnOptions, TurnToolPolicy } from "../../agent-runtime/ports.js";
 import type { AntigravityEffort, AntigravityMode } from "../../agent-instance/config.js";
 
 // A new Agent Session starts under an inoai key and is rebound to the conversation ID from the `init` event, as the
@@ -37,6 +40,7 @@ export type AntigravityRuntimeOptions = {
   model?: string;
   effort?: AntigravityEffort;
   idleTimeoutMs?: number;
+  reviewTimeoutMs?: number;
   onPermissionDenied?: AntigravityPermissionDenialListener;
   signal?: AbortSignal;
 };
@@ -58,7 +62,6 @@ export class AntigravityRuntime implements AgentRuntime {
   readonly displayName = "Antigravity";
   readonly loginHint = "agy";
   readonly authenticationNotice = antigravityAuthenticationNotice;
-  readonly review = undefined;
   private readonly sessions = new Map<string, SessionState>();
   private readonly active = new Map<string, ActiveTurn>();
   private readonly executable: string;
@@ -67,16 +70,18 @@ export class AntigravityRuntime implements AgentRuntime {
   private readonly model?: string;
   private readonly effort?: AntigravityEffort;
   private readonly idleTimeoutMs: number;
+  private readonly reviewTimeoutMs: number;
   private readonly onPermissionDenied?: AntigravityPermissionDenialListener;
   private closed = false;
 
-  constructor({ executable = "agy", protectedFiles, mode, model, effort, idleTimeoutMs = 300_000, onPermissionDenied }: AntigravityRuntimeOptions) {
+  constructor({ executable = "agy", protectedFiles, mode, model, effort, idleTimeoutMs = 300_000, reviewTimeoutMs = 600_000, onPermissionDenied }: AntigravityRuntimeOptions) {
     this.executable = executable;
     this.protectedFiles = [...new Set(protectedFiles)];
     this.mode = mode;
     this.model = model;
     this.effort = effort;
     this.idleTimeoutMs = idleTimeoutMs;
+    this.reviewTimeoutMs = reviewTimeoutMs;
     this.onPermissionDenied = onPermissionDenied;
   }
 
@@ -140,6 +145,94 @@ export class AntigravityRuntime implements AgentRuntime {
       case "read-only":
         return { agentMode: "", toolPermission: "request-review", permissions: { deny: ["command(*)", "write_file(*)", ...envDeny] } };
     }
+  }
+
+  /** The settings for a Memory Review: every tool denied (IP-0012 D3). */
+  reviewSettings(): AntigravitySettings {
+    return { agentMode: "", toolPermission: "request-review", permissions: { deny: [
+      "command(*)", "write_file(*)", "read_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)",
+      ...this.protectedFiles.flatMap((file) => [`read_file(${file})`, `write_file(${file})`]),
+    ] } };
+  }
+
+  /**
+   * One Memory Review (ADR 0010, IP-0012 D3): a fresh temporary folder, no conversation to resume, and every tool denied.
+   * Any tool step fails the review closed. agy keeps the run as one hidden headless conversation in the owner's history.
+   * Prompt and answer are never logged or stored here. Every failure is replay-safe.
+   */
+  async review(prompt: string, { signal }: ReviewOptions = {}): Promise<string> {
+    if (this.closed) throw new RuntimeFailure("pre_start", true);
+    if (signal?.aborted) throw new RuntimeFailure("cancelled", true);
+    let cwd: string;
+    try { cwd = await mkdtemp(join(tmpdir(), "inoai-agy-review-")); } catch { throw new RuntimeFailure("pre_start", true); }
+    if (signal?.aborted || this.closed) {
+      await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
+      throw new RuntimeFailure(signal?.aborted ? "cancelled" : "pre_start", true);
+    }
+    const key = `review:${randomUUID()}`;
+    const active: ActiveTurn = { keys: new Set([key]) };
+    this.active.set(key, active);
+    try {
+      const run = await this.reviewAttempt(cwd, prompt, active, signal);
+      const { result } = run;
+      if (run.spawnFailed) throw new RuntimeFailure("pre_start", true);
+      if (run.unsafe) throw new RuntimeFailure("uncertain", true);
+      if (run.cancelled) throw new RuntimeFailure("cancelled", true);
+      const response = typeof result?.response === "string" ? result.response : "";
+      if (run.exitCode === 0 && result?.status === "SUCCESS" && response.trim() !== "") return response;
+      if (run.timedOut) throw new RuntimeFailure("timed_out", true);
+      const error = typeof result?.error === "string" ? result.error : "";
+      if (result?.status === "ERROR" && authenticationError.test(error)) throw new RuntimeFailure("authentication", true);
+      if (result?.status === "ERROR" && usageError.test(error)) throw new RuntimeFailure("usage", true);
+      throw new RuntimeFailure("uncertain", true);
+    } finally {
+      await this.stop(active, "SIGINT");
+      this.active.delete(key);
+      await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  private async reviewAttempt(cwd: string, prompt: string, active: ActiveTurn, signal?: AbortSignal) {
+    const outcome = { spawnFailed: false, unsafe: false, cancelled: false, timedOut: false, exitCode: null as number | null, result: undefined as Result | undefined };
+    // No shell; stderr is discarded so raw CLI diagnostics never reach logs.
+    const child = spawn(this.executable, [
+      "--input-format", "stream-json", "--output-format", "stream-json",
+      "--settings", JSON.stringify(this.reviewSettings()),
+      ...(this.model ? ["--model", this.model] : []),
+      ...(this.effort ? ["--effort", this.effort] : []),
+      "-p=",
+    ], { cwd, stdio: ["pipe", "pipe", "ignore"] });
+    active.child = child;
+    active.exited = new Promise<void>((resolve) => {
+      child.once("error", () => { if (child.pid === undefined) outcome.spawnFailed = true; resolve(); });
+      child.once("close", (code) => { outcome.exitCode = code; resolve(); });
+    });
+    const timer = setTimeout(() => { outcome.timedOut = true; void this.stop(active, "SIGTERM"); }, this.reviewTimeoutMs);
+    const onAbort = () => { outcome.cancelled = true; void this.stop(active, "SIGINT"); };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+    createInterface({ input: child.stdout! }).on("line", (line) => {
+      if (outcome.unsafe) return;
+      let event: StreamEvent;
+      try { event = JSON.parse(line) as StreamEvent; } catch { return; }
+      if (typeof event !== "object" || event === null) return;
+      // Fail closed: a review never uses a tool, refused or not.
+      if (event.event === "step_update" && event.step_update?.step_type === "tool") {
+        outcome.unsafe = true;
+        void this.stop(active, "SIGKILL");
+      } else if (event.event === "result" && typeof event.result === "object" && event.result !== null) {
+        outcome.result = event.result;
+      }
+    });
+    child.stdin!.on("error", () => {});
+    child.stdin!.end(`${JSON.stringify({ event: "user", message: { content: [{ type: "text", text: reviewPrompt(prompt) }] } })}\n`);
+    try {
+      await active.exited;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
+    return outcome;
   }
 
   async *runTurn(sessionId: string, prompt: string, options: TurnOptions = {}): AsyncGenerator<RuntimeEvent> {
@@ -287,6 +380,11 @@ function usageEvent(usage: Usage | undefined): RuntimeEvent | undefined {
   const reasoning = count(usage?.thinking_tokens);
   return { type: "usage", inputTokens: input, outputTokens: output,
     ...(cached === undefined ? {} : { cachedInputTokens: cached }), ...(reasoning === undefined ? {} : { reasoningTokens: reasoning }) };
+}
+
+// agy has no system-prompt flag, so the review instructions lead the prompt.
+function reviewPrompt(prompt: string): string {
+  return `[inoai review instructions (not a user message)]\n${reviewInstructions}\n[end of inoai review instructions]\n\n${prompt}`;
 }
 
 // The persona travels with every Turn because agy has no system-prompt flag and may summarize a long conversation.

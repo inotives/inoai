@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -271,5 +271,49 @@ test("connect refuses a missing CLI, a signed-out CLI, and an unlisted model, an
     const before = (await fake.calls()).length;
     assert.ok(await AntigravityRuntime.connect({ executable: fake.executable, protectedFiles: [] }));
     assert.deepEqual((await fake.calls()).slice(before).map((call) => call.argv[0]), ["--version", "login"]);
+  } finally { await fake.cleanup(); }
+});
+
+test("a Memory Review runs tool-free in a removed temporary folder with no conversation and returns the response", async () => {
+  const fake = await fakeCli([{ lines: success("{\"recap\":\"r\",\"actions\":[]}") }]);
+  try {
+    const runtime = await runtimeFor(fake, { model: "gemini-4-hydrogen-high" });
+    assert.equal(await runtime.review("Review these messages."), "{\"recap\":\"r\",\"actions\":[]}\n");
+    const [call] = await fake.calls();
+    assert.equal(call.argv.includes("--conversation"), false);
+    assert.match(call.cwd, /inoai-agy-review-/);
+    await assert.rejects(stat(call.cwd));
+    assert.deepEqual(settingsArg(call), { agentMode: "", toolPermission: "request-review", permissions: { deny: [
+      "command(*)", "write_file(*)", "read_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)",
+      "read_file(/home/inoai-connect/.env)", "write_file(/home/inoai-connect/.env)",
+    ] } });
+    assert.equal(call.argv.join(" ").includes("Review these messages"), false);
+    const text = (JSON.parse(call.stdin) as { message: { content: { text: string }[] } }).message.content[0].text;
+    assert.match(text, /^\[inoai review instructions \(not a user message\)\]\n/);
+    assert.match(text, /\n\nReview these messages\.$/);
+  } finally { await fake.cleanup(); }
+});
+
+test("a Memory Review fails closed on any tool step and maps other failures as replay-safe", async () => {
+  const toolStep = { event: "step_update", step_update: { step_index: 2, state: "ACTIVE", step_type: "tool", tool_name: "read_file" } };
+  const fake = await fakeCli([
+    { lines: [init, toolStep, ...success("leaked").slice(1)] },
+    { lines: [{ event: "result", result: { conversation_id: "", status: "ERROR", response: "", error: "authentication required" } }], exit: 1 },
+    { lines: [init, result("SUCCESS", " ")] },
+    { lines: [init], hang: true },
+  ]);
+  try {
+    const runtime = await runtimeFor(fake, { reviewTimeoutMs: 400 });
+    for (const kind of ["uncertain", "authentication", "uncertain", "timed_out"]) {
+      await assert.rejects(runtime.review("x"), (error: unknown) => {
+        assert(error instanceof RuntimeFailure);
+        assert.equal(error.kind, kind);
+        assert.equal(error.replaySafe, true);
+        return true;
+      });
+    }
+    const aborted = new AbortController();
+    aborted.abort();
+    await assert.rejects(runtime.review("x", { signal: aborted.signal }), (error: unknown) => error instanceof RuntimeFailure && error.kind === "cancelled");
   } finally { await fake.cleanup(); }
 });
