@@ -6,7 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
 import { RuntimeFailure } from "../../agent-runtime/ports.js";
-import type { AgentRuntime, ConnectionStatus, RuntimeEvent, TurnOptions } from "../../agent-runtime/ports.js";
+import type { AgentRuntime, ClaudeTurnConnections, ConnectionStatus, RuntimeEvent, TurnOptions } from "../../agent-runtime/ports.js";
 import { bootstrapRuntimeHome, type RuntimeHome } from "../../agent-instance/runtime-home.js";
 import { start } from "../../app.js";
 import { archiveMessage, createSession, listMessages, openDatabase, upsertUser } from "../../connectors/persistence/sqlite/legacy-database.js";
@@ -22,6 +22,11 @@ const validFile = JSON.stringify({ version: 1, connections: {
   github: { type: "stdio", command: "npx", args: ["server-github"], env: { GITHUB_PERSONAL_ACCESS_TOKEN: "${GITHUB_TOKEN}" }, allow: ["search_issues"] },
   docs: { type: "http", url: "https://mcp.example.com/mcp", headers: { Authorization: "Bearer ${DOCS_KEY}" }, allow: "all" },
 } });
+// Valid on an anthropic-api home: https only, with at most an Authorization bearer header (ADR 0035 D4).
+const apiFile = JSON.stringify({ version: 1, connections: {
+  docs: { type: "http", url: "https://mcp.example.com/mcp", headers: { authorization: "Bearer ${DOCS_KEY}" }, allow: ["search"] },
+  open: { type: "http", url: "https://open.example.com/mcp", allow: "all" },
+} });
 // References a name that is not in .env.
 const invalidFile = JSON.stringify({ version: 1, connections: {
   github: { type: "stdio", command: "npx", env: { GITHUB_PERSONAL_ACCESS_TOKEN: "${MISSING_TOKEN}" }, allow: ["search_issues"] },
@@ -31,13 +36,13 @@ type Call = { prompt: string; options?: TurnOptions; argCount: number };
 type Behavior = { statuses?: { name: string; status: ConnectionStatus }[]; fail?: RuntimeFailure };
 type Fixture = { directory: string; home: RuntimeHome; database: DatabaseSync; ownerId: number; release: () => Promise<void> };
 
-async function fixture(provider: string, file?: string): Promise<Fixture> {
+async function fixture(provider: string, file?: string, extraEnv: string[] = []): Promise<Fixture> {
   const directory = await mkdtemp(join(tmpdir(), "inoai-connections-wiring-"));
   const home = await bootstrapRuntimeHome(directory);
   // A claude home needs a working folder that does not contain the runtime home.
   await mkdir(join(directory, "project"));
   await writeFile(home.envFile, [...baseEnv, `AGENT_PROVIDER=${provider}`, `GITHUB_TOKEN=${secret}`, `DOCS_KEY=${secret}`,
-    `PROJECT_DIRECTORY=${join(directory, "project")}`].join("\n"));
+    `PROJECT_DIRECTORY=${join(directory, "project")}`, ...extraEnv].join("\n"));
   if (file !== undefined) await writeFile(home.connectionsFile, file, { mode: 0o600 });
   const database = openDatabase(home);
   const owner = upsertUser(database, { transport: "discord", workspace_id: "guild", external_user_id: "owner",
@@ -142,7 +147,7 @@ test("a Codex home with an invalid file starts with the warning, runs Turns, and
   try {
     const { value: instance, warnings } = await captureWarnings(() => start(f.directory));
     await instance.release();
-    assert.deepEqual(warnings, ["Warning: connections.json is ignored; connections are supported only on Claude homes in this version."]);
+    assert.deepEqual(warnings, ["Warning: connections.json is ignored; connections are supported only on Claude and Anthropic API homes in this version."]);
     const calls: Call[] = [];
     const chat = await runChat(f, "codex", fakeRuntime(calls));
     assert.deepEqual(chat.replies, ["done"]);
@@ -196,8 +201,9 @@ test("connection statuses are recorded per connection with the right actors, and
     const calls: Call[] = [];
     const statuses = [{ name: "github", status: "failed" as const }, { name: "docs", status: "needs_auth" as const }];
     const chat = await runChat(f, "claude", fakeRuntime(calls, { statuses }));
-    assert.deepEqual(Object.keys(calls[0]!.options!.connections!.mcpServers), ["github", "docs"]);
-    assert.deepEqual(calls[0]!.options!.connections!.allowedTools, ["mcp__github__search_issues", "mcp__docs"]);
+    const claude = calls[0]!.options!.connections as ClaudeTurnConnections;
+    assert.deepEqual(Object.keys(claude.mcpServers), ["github", "docs"]);
+    assert.deepEqual(claude.allowedTools, ["mcp__github__search_issues", "mcp__docs"]);
     const note = "Connection github failed to start.\nConnection docs needs authentication; check its credentials in .env.";
     assert.deepEqual(chat.replies, [`done\n\n${note}`]);
     assert.deepEqual(events(f, chat.sessionId, "connection_status"), [
@@ -274,5 +280,89 @@ test("an openai-compatible home with no connections file gets chat mode for chat
     // The Task prompt uses the CLI save-files line, which names the same output folder.
     assert.equal(calls[1]!.prompt.includes(`Save only requested files inside ${output}.`), true);
     assert.doesNotMatch(allEventText(f), /connection/);
+  } finally { await f.release(); }
+});
+
+const apiEnv = ["ANTHROPIC_API_KEY=sk-ant-api03-test-not-a-key"];
+
+test("an anthropic-api home refuses to start with a stdio connection and names the rule, never a value", async () => {
+  const f = await fixture("anthropic-api", validFile, apiEnv);
+  f.database.close();
+  try {
+    await assert.rejects(start(f.directory), (error: Error) => {
+      assert.equal(error.name, "InvalidConnectionsError");
+      assert.match(error.message, /connection "github" is stdio; Anthropic API homes support only http connections/);
+      assert.doesNotMatch(error.message, new RegExp(secret));
+      return true;
+    });
+  } finally { await rm(f.directory, { recursive: true, force: true }); }
+});
+
+test("an anthropic-api home with an http file starts with no warning", async () => {
+  const f = await fixture("anthropic-api", apiFile, apiEnv);
+  f.database.close();
+  try {
+    const { value: instance, warnings } = await captureWarnings(() => start(f.directory));
+    await instance.release();
+    assert.deepEqual(warnings, []);
+  } finally { await rm(f.directory, { recursive: true, force: true }); }
+});
+
+test("an anthropic-api home passes API servers to chat and Task Runs", async () => {
+  const f = await fixture("anthropic-api", apiFile, apiEnv);
+  try {
+    const calls: Call[] = [];
+    // unknown statuses add no reply note on a non-Claude home (D6); they are still recorded.
+    const statuses = [{ name: "docs", status: "connected" as const }, { name: "open", status: "unknown" as const }];
+    const chat = await runChat(f, "anthropic-api", fakeRuntime(calls, { statuses }));
+    assert.deepEqual(chat.replies, ["done"]);
+    const expected = { apiServers: {
+      docs: { url: "https://mcp.example.com/mcp", authorizationToken: secret, allow: ["search"] },
+      open: { url: "https://open.example.com/mcp", allow: "all" } } };
+    assert.deepEqual(calls[0]!.options!.connections, expected);
+    assert.deepEqual(events(f, chat.sessionId, "connection_status").map((row) => row.detail), ["name=docs status=connected", "name=open status=unknown"]);
+    const task = await runTask(f, "anthropic-api", fakeRuntime(calls, { statuses }));
+    assert.equal(task.run.state, "completed");
+    assert.deepEqual(calls[1]!.options!.connections, expected);
+    assert.doesNotMatch(task.result, /## Connections|Connection /);
+    assert.doesNotMatch(allEventText(f) + task.result + chat.replies.join(""), new RegExp(secret));
+  } finally { await f.release(); }
+});
+
+test("a failed status still adds its note on an anthropic-api home", async () => {
+  const f = await fixture("anthropic-api", apiFile, apiEnv);
+  try {
+    const chat = await runChat(f, "anthropic-api", fakeRuntime([], { statuses: [{ name: "docs", status: "failed" }] }));
+    assert.deepEqual(chat.replies, ["done\n\nConnection docs failed to start."]);
+  } finally { await f.release(); }
+});
+
+test("connections_changed fails a chat Turn and a Task Run with the reset notice and keeps the schedule", async () => {
+  const f = await fixture("anthropic-api", apiFile, apiEnv);
+  try {
+    const notice = "This thread's connections changed in connections.json. Use /inoai reset to start a new session with the current connections.";
+    const chat = await runChat(f, "anthropic-api", fakeRuntime([], { fail: new RuntimeFailure("connections_changed") }));
+    assert.equal(chat.user.state, "failed");
+    assert.equal(chat.user.failure_detail, "Runtime connections_changed; replay_safe=false");
+    assert.deepEqual(chat.replies, [notice]);
+    assert.deepEqual(events(f, chat.sessionId, "turn_failed").map((row) => row.detail), ["reason=connections_changed; attempts=1"]);
+
+    const task = await runTask(f, "anthropic-api", fakeRuntime([], { fail: new RuntimeFailure("connections_changed") }));
+    assert.equal(task.run.state, "failed");
+    assert.equal(task.run.failure_detail, "Runtime connections_changed; replay_safe=false");
+    assert.deepEqual(task.sent, [notice]);
+    assert.ok(task.result.includes(notice));
+    assert.deepEqual(events(f, task.sessionId, "turn_failed"), [{ detail: "reason=connections_changed", created_by: "task-runtime" }]);
+    const store = createSqliteOperationalStore(f.database);
+    assert.equal((await store.getTask(task.run.task_id))?.state, "active");
+  } finally { await f.release(); }
+});
+
+test("an anthropic-api home with an empty file passes no connections", async () => {
+  const f = await fixture("anthropic-api", JSON.stringify({ version: 1, connections: {} }), apiEnv);
+  try {
+    const calls: Call[] = [];
+    await runChat(f, "anthropic-api", fakeRuntime(calls));
+    assert.deepEqual(calls.map((call) => call.options), [{ toolPolicy: { mode: "chat" } }]);
   } finally { await f.release(); }
 });

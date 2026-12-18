@@ -16,10 +16,22 @@ export interface AgentRuntime {
 export type ReviewOptions = { signal?: AbortSignal };
 
 /**
- * One Turn's connections: MCP server configs keyed by connection name, with references already filled in, and the
- * extra allowed tool names. `mcpServers` holds secret values: never log, store, or print it.
+ * One Turn's connections for a Claude home: MCP server configs keyed by connection name, with references already filled
+ * in, and the extra allowed tool names. `mcpServers` holds secret values: never log, store, or print it.
  */
-export type TurnConnections = { mcpServers: Readonly<Record<string, object>>; allowedTools: readonly string[] };
+export type ClaudeTurnConnections = { mcpServers: Readonly<Record<string, object>>; allowedTools: readonly string[] };
+
+/**
+ * One connection for Anthropic's server-side MCP connector (ADR 0035): the filled-in https URL, the bearer token, and the
+ * allowed tools. `authorizationToken` is a secret value: never log, store, or print it.
+ */
+export type ApiConnectionServer = { url: string; authorizationToken?: string; allow: "all" | readonly string[] };
+
+/** One Turn's connections for an anthropic-api home, keyed by connection name. Holds secret values. */
+export type ApiTurnConnections = { apiServers: Readonly<Record<string, ApiConnectionServer>> };
+
+/** One Turn's connections. Each runtime that supports connections reads only its own shape and ignores the other. */
+export type TurnConnections = ClaudeTurnConnections | ApiTurnConnections;
 
 /**
  * The local tool policy for one Turn, for runtimes that run local tools. `chat` allows reads and owner-approved
@@ -52,7 +64,9 @@ export type RuntimeEvent =
 
 export type RuntimeFailureKind = "authentication" | "usage" | "pre_start" | "timed_out" | "cancelled" | "uncertain" | "session_missing" | "context_exhausted"
   // A stored history row or frozen prefix that cannot be parsed or fails the replay shape check. Never replay-safe.
-  | "history_unreadable";
+  | "history_unreadable"
+  // A connection frozen with the Agent Session is no longer in `connections.json` (ADR 0035 D5). Never replay-safe.
+  | "connections_changed";
 
 /**
  * A failed Turn. `notice` is an optional fixed text from the runtime that replaces the generic notice for `kind`. It

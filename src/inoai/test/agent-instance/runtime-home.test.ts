@@ -602,7 +602,7 @@ test("an antigravity home is refused when its working folder contains the runtim
     console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
     const instance = await start(deployment);
     await instance.release();
-    assert.deepEqual(warnings, ["Warning: connections.json is ignored; connections are supported only on Claude homes in this version."]);
+    assert.deepEqual(warnings, ["Warning: connections.json is ignored; connections are supported only on Claude and Anthropic API homes in this version."]);
   } finally {
     console.warn = warn;
     await rm(deployment, { recursive: true, force: true });

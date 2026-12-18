@@ -72,9 +72,9 @@ test("an invalid file on a Claude home shows a value-free invalid line", async (
 });
 
 test("other providers show ignored when the file exists, even when invalid, and none otherwise", async () => {
-  for (const provider of ["codex", "opencode", "anthropic-api"]) {
-    await withFile(twoConnections, async (file) => assert.equal(await connectionsStatusLine(noEvents, file, provider), "Connections: ignored (Claude only)"));
-    await withFile("{ not json", async (file) => assert.equal(await connectionsStatusLine(noEvents, file, provider), "Connections: ignored (Claude only)"));
+  for (const provider of ["codex", "opencode", "openai-compatible", "antigravity"]) {
+    await withFile(twoConnections, async (file) => assert.equal(await connectionsStatusLine(noEvents, file, provider), "Connections: ignored (Claude and Anthropic API only)"));
+    await withFile("{ not json", async (file) => assert.equal(await connectionsStatusLine(noEvents, file, provider), "Connections: ignored (Claude and Anthropic API only)"));
     await withFile(undefined, async (file) => assert.equal(await connectionsStatusLine(noEvents, file, provider), "Connections: none"));
   }
 });
@@ -161,4 +161,12 @@ test("/inoai status ends with the Connections line on a Claude home", async () =
       assert.match(await transport.status(), /\nConnections: invalid \(run inoai connections validate\)$/);
     } finally { await instance.release(); }
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("an anthropic-api home shows statuses, and its provider rules show as invalid", async () => {
+  await withFile(twoConnections, async (file) =>
+    assert.equal(await connectionsStatusLine(noEvents, file, "anthropic-api"), "Connections: invalid (run inoai connections validate)"));
+  const httpOnly = JSON.stringify({ version: 1, connections: { docs: { type: "http", url: "https://mcp.example.com/mcp", allow: "all" } } });
+  await withFile(httpOnly, async (file) =>
+    assert.equal(await connectionsStatusLine({ async latestConnectionStatuses() { return { docs: "connected" }; } }, file, "anthropic-api"), "Connections: docs (connected)"));
 });

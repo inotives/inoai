@@ -1,12 +1,12 @@
 import type { ConnectionStatus, TurnConnections } from "../agent-runtime/ports.js";
-import { InvalidConnectionsError, loadResolvedConnections } from "./connections-file.js";
+import { InvalidConnectionsError, connectionsApply, loadProviderConnections } from "./connections-file.js";
 
 export type ConnectionStatusReport = { name: string; status: ConnectionStatus }[];
 
 /** One Turn's connections: the names in file order and the runtime options. Absent when the Turn has none. */
 export type PreparedConnections = { names: string[]; turn: TurnConnections };
 
-export const connectionsIgnoredWarning = "connections.json is ignored; connections are supported only on Claude homes in this version.";
+export const connectionsIgnoredWarning = "connections.json is ignored; connections are supported only on Claude and Anthropic API homes in this version.";
 
 /** Names the file and the problem. `reason` never holds a value from `.env` or the file. */
 export function invalidConnectionsNotice(error: InvalidConnectionsError): string {
@@ -14,15 +14,14 @@ export function invalidConnectionsNotice(error: InvalidConnectionsError): string
 }
 
 /**
- * Loads and resolves the home's connections for one Turn. Only Claude homes use connections; other providers and homes
- * without a file get undefined. Throws `InvalidConnectionsError` when the file cannot be used.
+ * Loads and resolves the home's connections for one Turn, with the rules of its provider. Providers that do not use
+ * connections and homes without connections get undefined. Throws `InvalidConnectionsError` when the file cannot be used.
  */
 export async function prepareTurnConnections(home: { connectionsFile: string; envFile: string }, provider: string): Promise<PreparedConnections | undefined> {
-  if (provider !== "claude") return undefined;
-  const resolved = await loadResolvedConnections(home);
-  if (resolved.connections.length === 0) return undefined;
-  return { names: resolved.connections.map((connection) => connection.name),
-    turn: { mcpServers: resolved.mcpServers, allowedTools: resolved.allowedTools } };
+  if (!connectionsApply(provider)) return undefined;
+  const { connections, turn } = await loadProviderConnections(home, provider);
+  if (!turn) return undefined;
+  return { names: connections.map((connection) => connection.name), turn };
 }
 
 /**
@@ -43,14 +42,18 @@ export async function recordConnectionStatuses(
   }
 }
 
-/** A short note for each connection that the runtime reported as not connected, or undefined when all connected. */
-export function connectionFailureNote(reported: ConnectionStatusReport | undefined): string | undefined {
+/**
+ * A short note for each connection that the runtime reported as not connected, or undefined when all connected.
+ * Only Claude reports a status for every server at startup; on other providers `unknown` means "not seen this Turn",
+ * so it adds no note (ADR 0035 D6).
+ */
+export function connectionFailureNote(reported: ConnectionStatusReport | undefined, provider = "claude"): string | undefined {
   const lines = (reported ?? []).flatMap(({ name, status }) => {
     switch (status) {
       case "connected": return [];
       case "failed": return [`Connection ${name} failed to start.`];
       case "needs_auth": return [`Connection ${name} needs authentication; check its credentials in .env.`];
-      case "unknown": return [`Connection ${name} reported an unknown status.`];
+      case "unknown": return provider === "claude" ? [`Connection ${name} reported an unknown status.`] : [];
     }
   });
   return lines.length ? lines.join("\n") : undefined;

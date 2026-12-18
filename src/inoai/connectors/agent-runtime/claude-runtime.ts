@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 import { RuntimeFailure, reviewInstructions } from "../../agent-runtime/ports.js";
-import type { AgentRuntime, ConnectionStatus, ReviewOptions, RuntimeEvent, TurnConnections, TurnOptions } from "../../agent-runtime/ports.js";
+import type { AgentRuntime, ClaudeTurnConnections, ConnectionStatus, ReviewOptions, RuntimeEvent, TurnOptions } from "../../agent-runtime/ports.js";
 import { killProbe, removeProbeProjectFolder } from "./concurrency-probe.js";
 
 // "new": created here and never seen to start, so the next Turn uses --session-id.
@@ -124,7 +124,9 @@ export class ClaudeRuntime implements AgentRuntime {
     const active: ActiveTurn = {};
     this.active.set(sessionId, active);
     // A Turn with no connection servers runs exactly as before: no config file and today's args.
-    const connections = options.connections && Object.keys(options.connections.mcpServers).length ? options.connections : undefined;
+    // Only the Claude shape is read here; another provider's connections are ignored.
+    const claudeConnections = options.connections && "mcpServers" in options.connections ? options.connections : undefined;
+    const connections = claudeConnections && Object.keys(claudeConnections.mcpServers).length ? claudeConnections : undefined;
     let mcpConfigDir: string | undefined;
     try {
       const newSession = session.state === "new";
@@ -184,7 +186,7 @@ export class ClaudeRuntime implements AgentRuntime {
   }
 
   // Writes `{ "mcpServers": ... }` with mode 0600. The file holds filled-in secret values and is never logged.
-  private async writeMcpConfig(dir: string, connections: TurnConnections): Promise<string> {
+  private async writeMcpConfig(dir: string, connections: ClaudeTurnConnections): Promise<string> {
     const file = join(dir, "mcp.json");
     try {
       await writeFile(file, JSON.stringify({ mcpServers: connections.mcpServers }), { mode: 0o600, flag: "wx" });
@@ -348,7 +350,7 @@ export class ClaudeRuntime implements AgentRuntime {
     ];
   }
 
-  private async *attempt(sessionId: string, session: SessionState, prompt: string, active: ActiveTurn, mcpConfig?: string, connections?: TurnConnections): AsyncGenerator<RuntimeEvent, Attempt> {
+  private async *attempt(sessionId: string, session: SessionState, prompt: string, active: ActiveTurn, mcpConfig?: string, connections?: ClaudeTurnConnections): AsyncGenerator<RuntimeEvent, Attempt> {
     const outcome: Attempt = { started: false, credentialRefused: false, authentication: false, usage: false, spawnFailed: false, timedOut: false, mismatched: false, deniedEvents: 0 };
     // No shell; stderr is discarded so raw CLI diagnostics never reach logs.
     // The 1-hour cache is added only to this child's environment; inherited cache settings are left as they are.
