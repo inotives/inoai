@@ -2,7 +2,23 @@
 
 Use this file as the first routing guide when working in this repository.
 
-inoai is a local TypeScript bridge between a chat transport and a coding-agent runtime. V1 uses Discord with Codex CLI (the owner's ChatGPT sign-in) or, from Phase 5a, Claude CLI (the owner's Claude subscription sign-in), or, from Phase 5b, OpenCode (its configured provider; free OpenCode Zen today), or, from IP-0007, the Anthropic Messages API (`anthropic-api`, with a Console API key in the runtime home's `.env`), or, from IP-0010, any OpenAI-compatible chat completions endpoint (`openai-compatible`, NVIDIA NIM by default, with its key in the runtime home's `.env`). The `codex` and `claude` providers never use the OpenAI or Anthropic API or an API key ([ADR 0030](docs/adr/0030-anthropic-api-runtime.md), [ADR 0033](docs/adr/0033-openai-compatible-runtime.md)).
+## What belongs in this file
+
+Every agent session loads this file before the first message, so each line costs tokens on every turn. Keep only facts an agent cannot find on its own, hard limits, required approvals, and pointers to where the details live.
+
+Record project updates where they belong, not here:
+
+- Plans, progress, decisions, and reports for a feature: `trinary-workspace/`.
+- Ideas and bugs for later: `trinary-workspace/backlog/`.
+- Architecture decisions: a new ADR in `docs/adr/`.
+- Phase status and delivery history: `docs/implementation-phases.md`.
+- Setup, commands, and operations: `INSTRUCTIONS.md`.
+- Layout, module boundaries, and internal contracts: `docs/repository-structure.md`.
+- Domain terms: `CONTEXT.md`.
+
+Change this file only when a new hard limit, approval, or routing pointer applies to all work in the repository. Give the reason with each rule, so a later reader can tell whether it still applies.
+
+inoai is a local TypeScript bridge between a chat transport and a coding-agent runtime. V1 uses Discord with one of five runtimes: Codex CLI (the owner's ChatGPT sign-in), Claude CLI (the owner's Claude subscription sign-in), OpenCode (its configured provider), the Anthropic Messages API (`anthropic-api`), or an OpenAI-compatible chat completions endpoint (`openai-compatible`, NVIDIA NIM by default). Only the two API runtimes use an API key, kept in the runtime home's `.env`. The `codex` and `claude` providers never use the OpenAI or Anthropic API or an API key ([ADR 0030](docs/adr/0030-anthropic-api-runtime.md), [ADR 0033](docs/adr/0033-openai-compatible-runtime.md)).
 
 ## Feature workflow
 
@@ -22,6 +38,7 @@ specific to this repository:
 - A code feature's `## Verify` section includes `npm run typecheck`,
   `npm run architecture:check`, and `npm test`, plus a command that proves the
   feature end to end when one exists.
+- Work on a feature branch. Do not push, merge, or open a pull request unless the human asks, because those publish work the human owns.
 - Tell subagents not to commit, push, or edit workspace records.
 - If a subagent launch is denied, do not work around it. Ask the human how to
   do the review.
@@ -43,8 +60,6 @@ specific to this repository:
 - For Roles and the Equipped Role, read `docs/adr/0031-equippable-roles.md`.
 - For external app connections (MCP servers in `connections.json`), read `docs/adr/0032-external-app-connections.md`.
 - For the `openai-compatible` runtime, its local tools, and tool approvals, read `docs/adr/0033-openai-compatible-runtime.md`.
-- Do not start live SPA data-bound tasks until the fixture-driven prototype has
-  explicit human approval in its task handoff.
 
 ## Architecture
 
@@ -55,74 +70,36 @@ specific to this repository:
 - Each runtime home selects one chat transport and one agent-runtime provider. Discord is the only V1 transport; Codex, Claude CLI (Phase 5a), OpenCode (Phase 5b), the Anthropic API (`anthropic-api`, IP-0007), and an OpenAI-compatible API (`openai-compatible`, IP-0010) are the V1 agent runtimes. Provider seams are deliberately narrow for later adapters.
 - The `openai-compatible` runtime runs inoai's own tool loop (ADR 0033). It reads the project folder without asking. A write, edit, or shell command in chat runs only after the owner clicks **Approve** on a Discord card. Task Runs may change files only inside their result folder and never run shell commands. Approved shell commands are not sandboxed.
 - The SPA UI reads the selected runtime home's SQLite file, Task `result.md` files, role files in `roles/`, and `connections.json` (ADR 0032; only each connection's name, type, allow list, and status reach UI data). Its only writes are Task create, edit, run now, pause, resume, and cancel (ADR 0026), and role equip and unequip (ADR 0031), through short-lived SQLite connections. Everything else is read-only. It never creates `roles/` or role files, and it never writes `connections.json`. It must never read `.env` or expose credentials, and UI data carries no role text.
-- The UI server listens on `127.0.0.1` by default. An explicit `--host` may bind it to one private LAN IPv4 address. Every request must use the bound address and port in `Host`; the loopback default also accepts `localhost:<port>`. Other hosts get 403 on every path. `/` accepts GET and HEAD, and `/api/ui-data` accepts GET; other methods get 405. Unknown paths get 404. The write routes are the `/api/tasks` routes (ADR 0026), `POST /api/role/equip`, and `POST /api/role/unequip` (ADR 0031). Each write passes the Host, Origin, Content-Type, token, and 32 KB body checks in that order. LAN mode has no password, so any device that can reach it can read UI data, change Tasks, and switch the role.
+- The UI server listens on `127.0.0.1` by default and binds only to one private LAN IPv4 address when `--host` names it. Its Host checks, routes, and write checks are in [`docs/repository-structure.md`](docs/repository-structure.md#ui-server); keep them when changing `src/ui/`.
 
 ### Live SQLite maintenance
 
-- While the Agent Instance is running, the local CLI supports `allowlist:add`, `allowlist:disable`, `memory add`, `memory delete`, read-only `memory list`, `role equip`, `role unequip`, and read-only `role list` and `role show` (ADR 0031) through short-lived maintenance connections. Use `--connect-dir` to select the runtime home.
-- The Runtime Home Lock remains held by the runtime. Do not stop or restart it, remove or alter its lock, or edit its SQLite files directly to run these commands.
-- SQLite allows one writer at a time. A maintenance write can wait up to the 5-second busy timeout; if it returns the retryable busy error, retry the command. The CLI does not queue the operation indefinitely.
-- Allowlist changes affect later authorization checks. Memory and role changes affect later prompt composition only; they do not change an already-composed or in-flight Turn. `memory list`, `role list`, and `role show` are read-only. A role write on a database without `role_equips` fails with `Start the Agent Instance once to upgrade its database.`
-- `connections validate` and `connections list` (ADR 0032) read only `connections.json` and `.env` and never open SQLite, so they are safe while the Agent Instance runs and need no maintenance connection.
-- This support does not extend to other database-writing commands or IPC. The SPA UI writes only Tasks (ADR 0026) and the Equipped Role (ADR 0031); all other UI data remains read-only. Stopped and fresh homes retain their normal startup behavior.
+While an Agent Instance runs, do not stop or restart it, remove or change its lock, or edit its SQLite files directly. Use only the live-maintenance commands in `INSTRUCTIONS.md` ([Commands while the agent runs](INSTRUCTIONS.md#commands-while-the-agent-runs)); no other database-writing command or IPC is supported against a running home.
 
 ## Technical English
 
 Use short, direct sentences in planning documents, tasks, progress logs, ADRs, and
-agent instructions. Use one term for one concept. Prefer active voice and
-common words. Keep paths, identifiers, and command names exact. State
-conditions, actions, and expected results clearly.
+agent instructions. Use one term for one concept, as defined in `CONTEXT.md`,
+so a term in a plan means the same thing in the code. Prefer active voice and
+common words. Keep paths, identifiers, and command names exact.
 
 ## Working rules
 
-- Follow the repository's trinary skill for its workflow records and role boundaries.
-- Keep edits scoped to the assigned task. Do not overwrite another agent's work unless the task explicitly requires it.
-- Prefer project-local commands and documentation over global memory.
-- Treat SQLite as the durable source of truth. Preserve audit fields and use soft deletion; do not introduce physical deletes for persisted records.
-- Keep per-Session turns FIFO. Never process two turns for the same Agent Session concurrently.
+- Do not overwrite another agent's uncommitted work; several agents can share this checkout.
+- Treat SQLite as the durable source of truth. Preserve audit fields and use soft deletion, not physical deletes, because the archive is the owner's audit trail.
+- Keep per-Session turns FIFO. Never process two turns for the same Agent Session concurrently: the runtimes resume one CLI session per Agent Session, and two turns would corrupt it.
 - Chat-proposed Tasks need an owner click on their confirm card (ADR 0027). Store a proposal in `task_proposals` and change `tasks` only on confirm. Accept `inoai-task` blocks only from owner turns in normal conversations. Never archive or post the raw block.
 - Preserve the configured CLI's skills, MCP servers, sandbox, and approval policy. Never silently elevate permissions.
 - Every bot ignores bot-authored messages. Cross-agent mentions inside a thread are not handoffs.
 - Keep secrets out of SQLite, logs, Discord, UI data, and committed files.
 - Exception: on `openai-compatible` homes, `agent_history` stores tool arguments verbatim (approved commands, paths, and write contents) and tool results with only value-shaped secrets masked (ADR 0033). inoai's own configuration handling never writes API keys to SQLite, but a key that an approved command or a file read prints is stored there unless it matches a masked key shape (`nvapi-`, `sk-`, and the other shapes in ADR 0033 "Masking").
-- Do not modify global Codex, Claude, or OpenCode configuration as part of this project.
+- Do not modify global Codex, Claude, or OpenCode configuration as part of this project. The owner's other work uses the same configuration.
 
-## Project phase workflow
+## Scope and tests
 
-1. Start a phase on a feature branch. Use the trinary skill to clarify material decisions and record the approved plan.
-2. Follow the skill's steps for tasks, verification, review, and the human's acceptance.
-3. Do not push, merge, or publish without the user's explicit request.
+Deliver what was asked, at the scope intended. If a better approach exists, say so in a sentence, then do the task as asked. Leave unrelated code alone: changes are reviewed by diff, and stray edits hide the real change. Prefer existing project patterns and Node built-ins to new dependencies, because the core is also built as a standalone executable (`scripts/build-standalone.mjs`).
 
-## Coding guidelines
-
-### Think before coding
-
-- State assumptions. Surface meaningful alternatives and tradeoffs rather than silently choosing one.
-- Ask when a missing decision materially changes scope, safety, or architecture.
-- Define success criteria and a brief verification plan for multi-step work.
-
-### Simplicity first
-
-- Build the minimum that solves the requested problem.
-- Do not add speculative flexibility, single-use abstractions, or unrelated error handling.
-- Prefer existing project patterns and Node built-ins before new dependencies.
-
-### Surgical changes
-
-- Touch only files and lines needed for the task.
-- Do not refactor or clean up unrelated code.
-- Remove only imports, variables, or functions made unused by the current change.
-
-### Goal-driven execution
-
-For non-trivial work, state concise verifiable steps:
-
-```text
-1. <step> → verify: <check>
-2. <step> → verify: <check>
-```
-
-Add or update the smallest focused test for non-trivial behavior. Use isolated temporary runtime homes in tests; never read or modify a developer's repository-root `inoai-connect*` or `.inoai-connect*` data.
+Add or update a focused test for new behavior. Tests use isolated temporary runtime homes. They never read or change a repository-root `inoai-connect*` or `.inoai-connect*` folder, because those are a developer's real homes with a live `.env` and SQLite archive.
 
 ## Runtime personality
 
@@ -130,4 +107,4 @@ This file is repository guidance, not an agent persona. The core copies a defaul
 
 ## V1 boundaries
 
-V1 targets macOS, owner-only access, local SQLite, Discord, Codex, Claude CLI (Phase 5a), OpenCode (Phase 5b), the Anthropic API runtime (IP-0007, ADR 0030), the OpenAI-compatible API runtime (IP-0010, ADR 0033), and the accepted implementation phases. Only `anthropic-api` and `openai-compatible` use an API key; the `codex` and `claude` providers stay on subscription sign-in. The SPA UI writes only Tasks (ADR 0026) and the Equipped Role (ADR 0031), and stays on loopback unless explicitly bound to a private LAN address. The Agent Tasks phase is active. IP-0003 delivered chat-proposed Tasks (ADR 0027) and was accepted on 2026-10-24. IP-0008 delivered Equippable Roles (ADR 0031): one owner-chosen role per Agent Instance, on the SQLite store only. It was accepted on 2026-11-13. IP-0009 delivered Connections (ADR 0032): per-home MCP servers in `connections.json`, with secrets referenced from `.env`, for Claude homes only. Other providers ignore the file with a startup warning. It was accepted on 2026-11-14. IP-0010 delivered the OpenAI-compatible API runtime (ADR 0033): inoai's own tool loop against an OpenAI-compatible endpoint, NVIDIA NIM by default, with owner-approved file writes and shell commands. It was accepted on 2026-12-02. IP-0010 delivers the `openai-compatible` runtime with local tools and Discord tool approvals (ADR 0033). Defer Internet UI access, family access, cross-Agent-Instance Memory sharing, and other adapters until their phase is explicitly started.
+V1 targets macOS, owner-only access, local SQLite, Discord, and the five runtimes above. The SPA UI writes only Tasks (ADR 0026) and the Equipped Role (ADR 0031), and stays on loopback unless explicitly bound to a private LAN address. Connections (ADR 0032) apply to Claude homes only; other providers ignore `connections.json` with a startup warning. Delivered phases and their status are in `docs/implementation-phases.md`. Internet UI access, family access, cross-Agent-Instance Memory sharing, and other adapters wait until their phase is explicitly started.

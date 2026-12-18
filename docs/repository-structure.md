@@ -137,6 +137,10 @@ inoai/
 - `src/inoai/` never imports `src/ui/`. `npm run architecture:check` enforces this and allows only `index.ts` directly under `src/`.
 - The UI is a separate application: `inoai ui` serves it on `127.0.0.1` by default, or on one private LAN IPv4 address selected with `--host`. It opens the SQLite file of the selected runtime home through short-lived connections. It reads that data, Task `result.md` files, the role files in `roles/`, and `connections.json` (names, types, allow lists, and status only; ADR 0032), and writes only Tasks and the equipped role (ADR 0026, ADR 0031). It never reads `.env` and never sends Discord credentials or raw runtime tool output to the page. Every request needs the bound address and port in `Host`; the loopback default also accepts `localhost:<port>`. Any other Host gets 403. `/` accepts GET and HEAD, `/api/ui-data` accepts GET, other methods get 405, and unknown paths get 404. `--connect-dir` selects the Agent Instance. LAN mode has no password; any device that can reach the selected address can read data, change Tasks, and switch the role.
 
+## UI server
+
+The UI server listens on `127.0.0.1` by default. An explicit `--host` may bind it to one private LAN IPv4 address. Every request must use the bound address and port in `Host`; the loopback default also accepts `localhost:<port>`. Other hosts get 403 on every path. `/` accepts GET and HEAD, and `/api/ui-data` accepts GET; other methods get 405. Unknown paths get 404. The write routes are the `/api/tasks` routes (ADR 0026), `POST /api/role/equip`, and `POST /api/role/unequip` (ADR 0031). Each write passes the Host, Origin, Content-Type, token, and 32 KB body checks in that order. LAN mode has no password, so any device that can reach it can read UI data, change Tasks, and switch the role.
+
 ## Keep out of v1
 
 - A dashboard server inside the running core process. `inoai ui` runs as its own process.
