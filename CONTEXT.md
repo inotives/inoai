@@ -21,7 +21,7 @@ The system that performs agent turns for inoai: a local CLI (Codex, Claude CLI, 
 _Avoid_: Model, bot
 
 **Agent Instance**:
-One independently configured inoai identity represented by a hidden runtime home such as `.inoai-connect*` or `.robin-*`. It selects one Agent Runtime provider, one Discord bot configuration, one role-specific `agent.md`, and one agent-wide Memory/archive database.
+One independently configured inoai identity represented by a runtime home such as `inoai-connect*`, or an older hidden `.inoai-connect*` or `.robin-*` folder. It selects one Agent Runtime provider, one Discord bot configuration, one role-specific `agent.md`, and one agent-wide Memory/archive database.
 _Avoid_: User, session, profile
 
 **Agent Account**:

@@ -99,7 +99,7 @@ test("maintenance opens the database while a separate process holds the runtime 
     const runtimeHomeModule = new URL("../../../agent-instance/runtime-home.js", import.meta.url).href;
     const script = `
       import { acquireRuntimeHomeLock, resolveRuntimeHome } from ${JSON.stringify(runtimeHomeModule)};
-      const home = resolveRuntimeHome(process.env.INOAI_TEST_DEPLOYMENT, ".inoai-connect");
+      const home = resolveRuntimeHome(process.env.INOAI_TEST_DEPLOYMENT, "inoai-connect");
       const release = await acquireRuntimeHomeLock(home);
       process.stdout.write("ready\\n");
       process.stdin.once("data", async () => { await release(); process.exit(0); });

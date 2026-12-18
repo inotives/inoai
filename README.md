@@ -59,8 +59,8 @@ macOS (`.nvmrc` pins 26.12.1), a Discord bot, and a signed-in `codex` CLI.
 ```bash
 npm install
 npm run build
-npm run validate                      # creates .inoai-connect/ and lists missing settings
-cp .env.sample .inoai-connect/.env    # then edit it with your local Discord values
+npm run validate                      # creates inoai-connect/ and lists missing settings
+cp .env.sample inoai-connect/.env     # then edit it with your local Discord values
 npm run validate
 npm start
 ```

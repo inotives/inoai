@@ -2,6 +2,7 @@
 .DS_Store
 /.env
 /.inoai-connect*/
+/inoai-connect*/
 /.robin-*/
 /trinary-workspace/*
 !/trinary-workspace/backlog/

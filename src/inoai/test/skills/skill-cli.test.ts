@@ -8,14 +8,33 @@ import { bootstrapRuntimeHome } from "../../agent-instance/runtime-home.js";
 import { parseSkillsCommand, resolveSkillConnectDirectory } from "../../app.js";
 import { disableSkill, enableSkill, installSkillPackage, removeSkill } from "../../skills/skill-lifecycle.js";
 
-test("parses named-agent public skill commands and preserves explicit connect-dir support", () => {
-  assert.deepEqual(parseSkillsCommand(["add", "./repo", "--skill", "helper", "--agent", "robin"]), {
-    operation: "add", source: "./repo", skillId: "helper", agent: "robin", connectDirectory: ".inoai-connect-robin",
-  });
+test("parses named-agent public skill commands and preserves explicit connect-dir support", async () => {
+  const launch = await mkdtemp(join(tmpdir(), "inoai-skill-parse-"));
+  const previous = process.cwd();
+  try {
+    process.chdir(launch);
+    assert.deepEqual(parseSkillsCommand(["add", "./repo", "--skill", "helper", "--agent", "robin"]), {
+      operation: "add", source: "./repo", skillId: "helper", agent: "robin", connectDirectory: "inoai-connect-robin",
+    });
+  } finally {
+    process.chdir(previous);
+    await rm(launch, { recursive: true, force: true });
+  }
   assert.equal(resolveSkillConnectDirectory(undefined, ".robin-xai-test"), ".robin-xai-test");
   assert.deepEqual(parseSkillsCommand(["list", "--connect-dir", ".robin-xai-test"]), {
     operation: "list", connectDirectory: ".robin-xai-test",
   });
+});
+
+test("--agent keeps an existing dot folder, otherwise it names the visible folder", async () => {
+  const deployment = await mkdtemp(join(tmpdir(), "inoai-skill-agent-"));
+  try {
+    assert.equal(resolveSkillConnectDirectory("robin", undefined, deployment), "inoai-connect-robin");
+    await mkdir(join(deployment, ".inoai-connect-robin"));
+    assert.equal(resolveSkillConnectDirectory("robin", undefined, deployment), ".inoai-connect-robin");
+  } finally {
+    await rm(deployment, { recursive: true, force: true });
+  }
 });
 
 test("rejects unsafe targets, ambiguous targets, and unconfirmed removal", () => {

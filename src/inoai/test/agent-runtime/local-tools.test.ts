@@ -101,6 +101,8 @@ test("protected paths are refused for reads and skipped by list and search", asy
     await writeFile(join(f.project, ".robin-x", "a.txt"), "needle robin\n");
     await mkdir(join(f.project, ".inoai-connect-two"));
     await writeFile(join(f.project, ".inoai-connect-two", "a.txt"), "needle other home\n");
+    await mkdir(join(f.project, "inoai-connect-other"));
+    await writeFile(join(f.project, "inoai-connect-other", "a.txt"), "needle visible home\n");
     await writeFile(join(f.project, ".env"), "KEY=needle\n");
     await writeFile(join(f.project, ".env.local"), "KEY=needle\n");
     await mkdir(join(f.project, ".git"));
@@ -110,11 +112,13 @@ test("protected paths are refused for reads and skipped by list and search", asy
     await symlink(join(f.project, ".env"), join(f.project, "env-link"));
     await writeFile(join(f.project, "visible.txt"), "needle visible\n");
     const ctx = context(f, chat);
-    for (const path of [".inoai-connect/agent.md", f.home, ".robin-x/a.txt", ".inoai-connect-two/a.txt", ".env", ".env.local", ".git/config", "sub/.env", "env-link", ".ENV"]) {
+    for (const path of [".inoai-connect/agent.md", f.home, ".robin-x/a.txt", ".inoai-connect-two/a.txt", "inoai-connect-other/a.txt", "INOAI-CONNECT-OTHER/a.txt", ".env", ".env.local", ".git/config", "sub/.env", "env-link", ".ENV"]) {
       assert.deepEqual(await call(ctx, "read_file", { path }), { kind: "refused", content: toolText.protectedPath }, path);
     }
     assert.deepEqual(await call(ctx, "list_dir", { path: ".git" }), { kind: "refused", content: toolText.protectedPath });
     assert.deepEqual(await call(ctx, "write_file", { path: ".env", content: "x" }), { kind: "refused", content: toolText.protectedPath });
+    assert.deepEqual(await call(ctx, "write_file", { path: "inoai-connect-other/b.txt", content: "x" }), { kind: "refused", content: toolText.protectedPath });
+    assert.deepEqual(await call(ctx, "edit_file", { path: "inoai-connect-other/a.txt", old_string: "needle", new_string: "x" }), { kind: "refused", content: toolText.protectedPath });
     assert.deepEqual(await call(ctx, "edit_file", { path: ".git/config", old_string: "needle", new_string: "x" }), { kind: "refused", content: toolText.protectedPath });
     assert.equal(content(await call(ctx, "list_dir", { path: "." })), ["env-link@", "sub/", "visible.txt"].join("\n"));
     assert.equal(content(await call(ctx, "list_dir", { path: "sub" })), "(empty folder)");
@@ -355,7 +359,7 @@ test("shell runs with a minimal env, masks output, and refuses commands that men
     assert.ok(!output.includes("from-dot-env"));
     assert.ok(output.includes("[redacted]"));
 
-    for (const command of ["cat .env", "cat .ENV.local", "ls .inoai-connect", "ls .robin-x", "cat .git/config", `ls ${f.home}`]) {
+    for (const command of ["cat .env", "cat .ENV.local", "ls .inoai-connect", "ls inoai-connect-other", "cat INOAI-CONNECT-x/.env", "ls .robin-x", "cat .git/config", `ls ${f.home}`]) {
       assert.deepEqual(await call(ctx, "run_shell", { command }), { kind: "refused", content: toolText.commandMentionsProtected }, command);
     }
   } finally { await f.cleanup(); }

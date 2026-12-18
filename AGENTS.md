@@ -44,7 +44,7 @@ status, dependencies, or canonical handoff files.
 ## Architecture
 
 - The portable core and the local SPA UI are separate applications.
-- A deployment folder contains the core executable, sibling SPA UI bundle, and one or more ignored `.inoai-connect*` runtime homes.
+- A deployment folder contains the core executable, sibling SPA UI bundle, and one or more ignored `inoai-connect*` runtime homes (older homes may use `.inoai-connect*`).
 - Each runtime home is an independent Agent Instance with its own `.env`, `agent.md`, `roles/` folder, optional `connections.json`, SQLite archive, Memory, approvals, and lock file.
 - An Agent Instance has at most one Equipped Role (ADR 0031). The role file `roles/<role-id>.md` is appended after `agent.md` and ranks below it and inoai safety rules. Only the owner equips a role, from Discord, the CLI, or the UI; the agent cannot change its own role. Bootstrap copies the vendored awesome-copilot role catalog (MIT) only when it creates `roles/`.
 - Each runtime home selects one chat transport and one agent-runtime provider. Discord is the only V1 transport; Codex, Claude CLI (Phase 5a), OpenCode (Phase 5b), the Anthropic API (`anthropic-api`, IP-0007), and an OpenAI-compatible API (`openai-compatible`, IP-0010) are the V1 agent runtimes. Provider seams are deliberately narrow for later adapters.
@@ -125,11 +125,11 @@ For non-trivial work, state concise verifiable steps:
 2. <step> → verify: <check>
 ```
 
-Add or update the smallest focused test for non-trivial behavior. Use isolated temporary runtime homes in tests; never read or modify a developer's repository-root `.inoai-connect*` data.
+Add or update the smallest focused test for non-trivial behavior. Use isolated temporary runtime homes in tests; never read or modify a developer's repository-root `inoai-connect*` or `.inoai-connect*` data.
 
 ## Runtime personality
 
-This file is repository guidance, not an agent persona. The core copies a default template into each runtime home's `.inoai-connect*/agent.md` and supplies that file to the selected Agent Runtime. Edit the runtime `agent.md` for the instance's base identity and rules. For a switchable working mode such as planner or reviewer, equip a Role from the runtime home's `roles/` folder (ADR 0031).
+This file is repository guidance, not an agent persona. The core copies a default template into each runtime home's `agent.md` and supplies that file to the selected Agent Runtime. Edit the runtime `agent.md` for the instance's base identity and rules. For a switchable working mode such as planner or reviewer, equip a Role from the runtime home's `roles/` folder (ADR 0031).
 
 ## V1 boundaries
 

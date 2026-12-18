@@ -164,15 +164,18 @@ See [the PostgreSQL tooling guide](docs/postgres-local.md) for opt-in setup.
 
 ## Setup
 
+Name a runtime home `inoai-connect` or `inoai-connect-<name>` so Finder and other folder tools show it. Existing dot-named homes (`.inoai-connect*`, `.robin-*`) keep working, and `--dir` accepts any folder name. A visible home is no longer hidden by its name: if it sits inside a Codex, Claude, or OpenCode working folder that is not ignored by Git, that CLI's own file search can see it and its `.env`. Keep homes outside the working folder, or ignore them in Git.
+
 Give each concurrently running Agent Instance its own Discord bot and token. Reusing one token across runtime homes is only safe when just one of them runs at a time.
 
 ### Codex (default runtime home)
 
 ```bash
-# The first validation creates .inoai-connect/ with a blank .env and reports missing settings.
+# The first validation creates inoai-connect/ with a blank .env and reports missing settings.
+# An existing .inoai-connect/ is used instead when present.
 npm run validate
-cp .env.sample .inoai-connect/.env
-# Edit .inoai-connect/.env with your local Discord values.
+cp .env.sample inoai-connect/.env
+# Edit inoai-connect/.env with your local Discord values.
 npm run validate
 npm start
 ```
@@ -231,8 +234,8 @@ runtime work starts.
 ### Skills
 
 Skills are managed per Agent Instance by the owner. The public CLI uses
-`--agent <name>` and resolves it to `.inoai-connect-<name>` in the deployment
-folder. Acquisition does not enable a package. The owner must review the
+`--agent <name>` and resolves it to `inoai-connect-<name>` in the deployment
+folder, or to an existing `.inoai-connect-<name>`. Acquisition does not enable a package. The owner must review the
 manifest and run a separate approval command.
 See the [skill-management phase plan](docs/archived/skill-management-phase-plan.md) and
 [ADR 0023](docs/adr/0023-skill-acquisition-and-approval.md) for the workflow
@@ -294,11 +297,11 @@ npm start -- --connect-dir .robin-xai-test
 inoai runs the owner's installed `claude -p` headlessly for each Turn ([ADR 0008](docs/adr/0008-drive-claude-through-headless-cli.md)). Install Claude Code and sign in with your Claude subscription (`claude`, then `/login`), then:
 
 ```bash
-npm run validate -- --connect-dir .inoai-connect-claude
-cp .env.sample .inoai-connect-claude/.env
-# Edit .inoai-connect-claude/.env: set AGENT_PROVIDER=claude, PROJECT_DIRECTORY, and your local Discord values.
-npm run validate -- --connect-dir .inoai-connect-claude
-npm start -- --connect-dir .inoai-connect-claude
+npm run validate -- --connect-dir inoai-connect-claude
+cp .env.sample inoai-connect-claude/.env
+# Edit inoai-connect-claude/.env: set AGENT_PROVIDER=claude, PROJECT_DIRECTORY, and your local Discord values.
+npm run validate -- --connect-dir inoai-connect-claude
+npm start -- --connect-dir inoai-connect-claude
 ```
 
 On a Claude home, set `PROJECT_DIRECTORY` to the absolute path of your project folder. That folder must not be the runtime home and must not contain it. The default, the folder that holds the runtime home, always contains it, so `npm run validate` and `npm start` refuse a Claude home without `PROJECT_DIRECTORY` (see "`.env` exposure on Claude homes" in [Anthropic API](#anthropic-api)).
@@ -326,11 +329,11 @@ Each Turn checks again, and a non-subscription credential fails the Turn with a 
 inoai runs the owner's installed `opencode run --format json --standalone` for each Turn and uses whatever provider and model OpenCode is configured with ([ADR 0009](docs/adr/0009-opencode-uses-its-configured-provider.md)). `opencode` must be on the PATH of the shell that runs `npm start`; the default installer puts it in `~/.opencode/bin`, which a non-interactive shell may not include.
 
 ```bash
-npm run validate -- --connect-dir .inoai-connect-opencode
-cp .env.sample .inoai-connect-opencode/.env
-# Edit .inoai-connect-opencode/.env: set AGENT_PROVIDER=opencode and your local Discord values.
-npm run validate -- --connect-dir .inoai-connect-opencode
-npm start -- --connect-dir .inoai-connect-opencode
+npm run validate -- --connect-dir inoai-connect-opencode
+cp .env.sample inoai-connect-opencode/.env
+# Edit inoai-connect-opencode/.env: set AGENT_PROVIDER=opencode and your local Discord values.
+npm run validate -- --connect-dir inoai-connect-opencode
+npm start -- --connect-dir inoai-connect-opencode
 ```
 
 At `npm start`, inoai runs `opencode --version` and refuses to start with `OpenCode CLI is unavailable` if it cannot run.
@@ -354,11 +357,11 @@ The `anthropic-api` provider calls the Anthropic Messages API directly with an A
 The headless CLIs stay the default. `anthropic-api` is off unless you turn it on for a runtime home: set `AGENT_PROVIDER=anthropic-api` and `ANTHROPIC_API_KEY` in that home's `.env`, or choose `anthropic-api` in `inoai setup`. Other homes are not affected.
 
 ```bash
-npm run validate -- --connect-dir .inoai-connect-api
-cp .env.sample .inoai-connect-api/.env
-# Edit .inoai-connect-api/.env: set AGENT_PROVIDER=anthropic-api, ANTHROPIC_API_KEY, and your local Discord values.
-npm run validate -- --connect-dir .inoai-connect-api
-npm start -- --connect-dir .inoai-connect-api
+npm run validate -- --connect-dir inoai-connect-api
+cp .env.sample inoai-connect-api/.env
+# Edit inoai-connect-api/.env: set AGENT_PROVIDER=anthropic-api, ANTHROPIC_API_KEY, and your local Discord values.
+npm run validate -- --connect-dir inoai-connect-api
+npm start -- --connect-dir inoai-connect-api
 ```
 
 `inoai setup` also offers `anthropic-api` ([Standalone macOS CLI](#standalone-macos-cli)).
@@ -421,13 +424,13 @@ The headless CLIs stay the default. `openai-compatible` is off unless you turn i
 **NVIDIA NIM setup.** Create an API key in your NVIDIA account at `build.nvidia.com`, and pick a model ID from its catalog, for example `moonshotai/kimi-k3.1-pro`. Then:
 
 ```bash
-npm run validate -- --connect-dir .inoai-connect-nim
-cp .env.sample .inoai-connect-nim/.env
-# Edit .inoai-connect-nim/.env: set AGENT_PROVIDER=openai-compatible,
+npm run validate -- --connect-dir inoai-connect-nim
+cp .env.sample inoai-connect-nim/.env
+# Edit inoai-connect-nim/.env: set AGENT_PROVIDER=openai-compatible,
 # OPENAI_COMPATIBLE_API_KEY, OPENAI_COMPATIBLE_MODEL, and your local Discord values.
 # Leave OPENAI_COMPATIBLE_BASE_URL blank for NIM.
-npm run validate -- --connect-dir .inoai-connect-nim
-npm start -- --connect-dir .inoai-connect-nim
+npm run validate -- --connect-dir inoai-connect-nim
+npm start -- --connect-dir inoai-connect-nim
 ```
 
 For another endpoint, such as a local server, set `OPENAI_COMPATIBLE_BASE_URL` to its base URL, for example `http://127.0.0.1:8000/v1`. inoai appends `/chat/completions` and `/models` to it.
@@ -470,11 +473,11 @@ The home runs different threads in parallel without a concurrency probe. Turns i
 | `run_shell` | Runs one command with `/bin/sh -c` in the working folder. | Card | Refused |
 
 - **Folder rule.** Every path must resolve, after symlinks, inside the working folder. Anything else is refused.
-- **Protected paths.** The file tools refuse, also for reads: any `.inoai-connect*` or `.robin-*` folder, the current runtime home, any file named `.env` or `.env.*`, and anything under `.git`. `list_dir` and `search_files` skip them. So the file tools cannot read skill files, Task results of earlier runs, or any `.env`. An approved shell command can; see **Shell**.
+- **Protected paths.** The file tools refuse, also for reads: any `inoai-connect*`, `.inoai-connect*`, or `.robin-*` folder, the current runtime home, any file named `.env` or `.env.*`, and anything under `.git`. `list_dir` and `search_files` skip them. So the file tools cannot read skill files, Task results of earlier runs, or any `.env`. An approved shell command can; see **Shell**.
 - **Masking.** Before a tool result reaches the model, inoai replaces value-shaped secrets with `[redacted]`: `Bearer` tokens, `sk-…` and `gh[opurs]_…` keys, provider keys (NIM `nvapi-…`, Google `AIza…`, Slack `xox[abprs]-…`, AWS `AKIA…` and `ASIA…`, and GitHub `github_pat_…`), JWT-shaped tokens, and private key blocks. Other secrets, such as `password = hunter2`, are not masked.
 - **Refusals.** A refused call returns a short fixed text to the model, such as `Refused: path is protected.` The model can then try another way.
 
-**Shell.** `run_shell` gets only `PATH`, `HOME`, `LANG`, `TMPDIR`, and `TERM=dumb` in its environment, and no stdin. It times out after 120 seconds; inoai then stops its whole process group. Output is capped at 32 KB. A command that mentions `.env`, `.inoai-connect`, `.robin-`, `.git/`, or the runtime home's path is refused with no card. This rule is a guard against obvious mistakes, not a sandbox: a command such as `cat ../.inoai*/.e*` passes it.
+**Shell.** `run_shell` gets only `PATH`, `HOME`, `LANG`, `TMPDIR`, and `TERM=dumb` in its environment, and no stdin. It times out after 120 seconds; inoai then stops its whole process group. Output is capped at 32 KB. A command that mentions `.env`, `inoai-connect` (with or without a leading dot), `.robin-`, `.git/`, or the runtime home's path is refused with no card. This rule is a guard against obvious mistakes, not a sandbox: a command such as `cat ../.inoai*/.e*` passes it.
 
 **The shell is not sandboxed.** An approved command runs with your full user permissions. It can read, change, or send anything you can, also outside the project folder. Approve only a command you would run yourself. A background process that the command starts, such as `server &`, keeps running after the command returns, even after inoai stops.
 
@@ -965,7 +968,7 @@ Known limits: a card waiting to be posted is lost if inoai restarts, and its pro
 
 Talk to the agent in Discord once before creating tasks from the UI. A UI-created Task copies its user, workspace, and agent provider from the most recent owner session; without one, the UI refuses to create a Task. Its runs still use the active `AGENT_PROVIDER`.
 
-Open the local UI with `npm start -- ui` (add `--connect-dir .inoai-connect-<name>` for another runtime home), then open the Tasks drawer:
+Open the local UI with `npm start -- ui` (add `--connect-dir inoai-connect-<name>` for another runtime home), then open the Tasks drawer:
 
 - **New task** opens a form with a title (required, up to 100 characters), an instruction (required), an optional expected output, a schedule, and a time zone. The time zone defaults to the browser's zone. A preview shows the next three runs; the server checks the schedule again when you save.
 - **Edit** changes the title, instruction, expected output, and schedule of an active or paused Task. It is not available while a run is in progress.
@@ -1005,7 +1008,7 @@ local lock, and a bounded read-only SQLite query every 60 minutes. It applies
 the policy in [ADR 0019](docs/adr/0019-external-heartbeat-supervisor.md).
 Normal core startup stays unchanged. The primary test runtime is
 `.robin-xai-test`. Foreground execution accepts `--connect-dir`; without it, it
-selects `.inoai-connect`. LaunchAgent commands default to `.robin-xai-test`.
+selects the default runtime home (`.inoai-connect` if it exists, else `inoai-connect`). LaunchAgent commands default to `.robin-xai-test`.
 
 ### Prepare and test in the foreground
 
@@ -1185,7 +1188,7 @@ installed but unloaded services are safe. A control failure preserves the plist.
 
 ### Isolated acceptance checks
 
-Do not read or change repository-root `.inoai-connect*` data in automated tests.
+Do not read or change repository-root `inoai-connect*` or `.inoai-connect*` data in automated tests.
 Use temporary deployment and user-home directories. Tests inject clocks,
 processes, and service controls; they do not write the real LaunchAgents folder.
 
@@ -1308,7 +1311,7 @@ After a check, run `npm test` and update the versions below. Usage mapping last 
 
 ## Development
 
-During development, use the ignored repository-root `.inoai-connect/` as the local runtime home. Tests must use disposable runtime homes in the system temporary directory and never touch real development data.
+During development, use the ignored repository-root `inoai-connect/` (or an existing `.inoai-connect/`) as the local runtime home. Tests must use disposable runtime homes in the system temporary directory and never touch real development data.
 
 ```bash
 npm test

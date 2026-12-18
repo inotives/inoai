@@ -16,7 +16,7 @@ export type LaunchAgentCommand = {
 };
 
 export function parseLaunchAgentCommand(args: string[]): LaunchAgentCommand {
-  const usage = "Usage: inoai heartbeat launchagent <render|install|status|stop|unload|uninstall> [--connect-dir .inoai-connect*] [--run-at-load] [--keep-alive]";
+  const usage = "Usage: inoai heartbeat launchagent <render|install|status|stop|unload|uninstall> [--connect-dir inoai-connect*] [--run-at-load] [--keep-alive]";
   const operation = args[0];
   if (!operation || !["render", "install", "status", "stop", "unload", "uninstall"].includes(operation)) throw new Error(usage);
   const command = { operation } as LaunchAgentCommand;

@@ -22,7 +22,7 @@ export type HeartbeatSetupCommand = {
 };
 
 export function parseHeartbeatSetupCommand(args: string[]): HeartbeatSetupCommand {
-  const usage = "Usage: inoai heartbeat setup --connect-dir <.inoai-connect*>";
+  const usage = "Usage: inoai heartbeat setup --connect-dir <inoai-connect*>";
   if (args.length !== 2 || args[0] !== "--connect-dir" || !args[1] || args[1].startsWith("--")) {
     throw new Error(usage);
   }
@@ -97,7 +97,7 @@ async function defaultEntrypointExists(entrypoint: string): Promise<boolean> {
 
 function setupRuntimeError(error: unknown): Error {
   if (error instanceof InvalidRuntimeHomeError) {
-    return new Error("Heartbeat setup target is invalid; use a direct-child .inoai-connect* or .robin-* directory");
+    return new Error("Heartbeat setup target is invalid; use a direct-child inoai-connect*, .inoai-connect*, or .robin-* directory");
   }
   if (error instanceof UnsafeRuntimeHomeError) {
     return new Error("Heartbeat setup target is unsafe; the runtime home must not be a symlink");
