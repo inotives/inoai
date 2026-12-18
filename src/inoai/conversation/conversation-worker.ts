@@ -280,8 +280,9 @@ export class ConversationWorker {
         await this.database.createEvent({ session_id: session.id, message_id: message.id,
           event_type: "turn_failed", detail: `reason=${outcome.reason}; attempts=${outcome.attempts}` }, "conversation-worker");
         // Only these kinds carry fixed provider-worded guidance the owner can act on; the rest stay generic. A runtime's
-        // own fixed `pre_start` notice (such as a rejected request) is shown too.
-        const showNotice = providerNoticeKinds.has(outcome.reason) || (outcome.reason === "pre_start" && outcome.runtimeNotice === true);
+        // own fixed `pre_start` or `uncertain` notice (such as a rejected request or a refused tool) is shown too.
+        const showNotice = providerNoticeKinds.has(outcome.reason)
+          || ((outcome.reason === "pre_start" || outcome.reason === "uncertain") && outcome.runtimeNotice === true);
         await this.database.archiveFailureNotice(message.id, showNotice ? outcome.notice
           : outcome.reason === "uncertain" || outcome.reason === "timed_out" ? uncertainNotice : failureNotice);
       }

@@ -13,7 +13,7 @@ import {
   OpenAICompatibleRuntime, openAiCompatibleAuthenticationNotice, openAiCompatibleContextNotice, openAiCompatibleRequestRejectedNotice,
   openAiCompatibleStopNotices, openAiCompatibleStubs,
 } from "../../connectors/agent-runtime/openai-compatible-runtime.js";
-import { AntigravityRuntime, antigravityAuthenticationNotice } from "../../connectors/agent-runtime/antigravity-runtime.js";
+import { AntigravityRuntime, antigravityAuthenticationNotice, antigravityRefusedToolNotice } from "../../connectors/agent-runtime/antigravity-runtime.js";
 import { legacyApprovalNotice, localToolApprovalCardBody } from "../../persistence/approval-records.js";
 import { archiveMessage, completeMemoryReview, confirmMemoryProposal, createMemory, createMemoryProposal, createMemoryReview, createSession, listEvents, listMemories, messagesForMemoryReview, openDatabase, rejectMemoryProposal, upsertUser } from "../../connectors/persistence/sqlite/legacy-database.js";
 import { createSqliteOperationalStore } from "../../connectors/persistence/sqlite/operational-store.js";
@@ -633,6 +633,7 @@ test("the antigravity fixed texts are excluded on any home, whatever the current
       ...["codex", "claude", "opencode", "anthropic-api", "openai-compatible", "antigravity", "other"].map((stored) => providerMismatchNotice(stored, identity.displayName)),
       providerMismatchNotice("antigravity", "Codex"),
       antigravityAuthenticationNotice,
+      antigravityRefusedToolNotice,
     ];
     for (const notice of notices) add("agent", notice);
     // The current runtime is Claude, so the antigravity texts must come from the fixed lists, not the runtime.

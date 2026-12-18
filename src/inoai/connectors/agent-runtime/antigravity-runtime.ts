@@ -57,6 +57,8 @@ const authenticationError = /authenticat|unauthori[sz]ed|not signed in|sign[- ]?
 const usageError = /quota|rate[- ]?limit|resource[_ ]exhausted|too many requests|\b429\b|credits/i;
 const maxCheckBytes = 65_536;
 export const antigravityAuthenticationNotice = "Antigravity could not use your Google sign-in. Run agy locally to sign in again, then send a fresh request.";
+// agy ends a headless turn with no answer once it refuses a tool, so such a Turn is a clean refusal, not an unknown state.
+export const antigravityRefusedToolNotice = "Antigravity stopped because a tool it tried is not allowed in chat; nothing was run. Ask without that tool, or set ANTIGRAVITY_MODE in .env to allow it.";
 
 export class AntigravityRuntime implements AgentRuntime {
   readonly displayName = "Antigravity";
@@ -277,6 +279,8 @@ export class AntigravityRuntime implements AgentRuntime {
       if (result?.status === "ERROR" && notFoundError.test(error)) throw new RuntimeFailure("session_missing");
       if (result?.status === "ERROR" && authenticationError.test(error)) throw new RuntimeFailure("authentication");
       if (result?.status === "ERROR" && usageError.test(error)) throw new RuntimeFailure("usage");
+      // agy stopped after refusing a tool: still never an answer and never replayed, but the owner gets a clear notice.
+      if (result?.status === "SUCCESS" && response.trim() === "" && denials > 0) throw new RuntimeFailure("uncertain", false, antigravityRefusedToolNotice);
       // Anything else, including a SUCCESS with an empty response, is never an answer and never replayed.
       throw new RuntimeFailure("uncertain");
     } finally {

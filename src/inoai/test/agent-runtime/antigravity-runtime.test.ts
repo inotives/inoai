@@ -6,7 +6,7 @@ import test from "node:test";
 
 import { RuntimeFailure } from "../../agent-runtime/ports.js";
 import type { RuntimeEvent, TurnOptions } from "../../agent-runtime/ports.js";
-import { AntigravityRuntime } from "../../connectors/agent-runtime/antigravity-runtime.js";
+import { AntigravityRuntime, antigravityRefusedToolNotice } from "../../connectors/agent-runtime/antigravity-runtime.js";
 import { sqliteStore } from "../../../test/sqlite-store.js";
 import { antigravityPermissionDenialNotifier } from "../../transport/approval-relay.js";
 import { ConversationWorker } from "../../conversation/conversation-worker.js";
@@ -183,7 +183,10 @@ test("a SUCCESS with an empty response is uncertain, and refused tools are repor
     const reports: Array<[string, number, boolean]> = [];
     const runtime = await runtimeFor(fake, { onPermissionDenied: (id, count, completed) => reports.push([id, count, completed]) });
     const id = await runtime.createSession("/tmp", "Persona");
-    assert.equal((await failure(runtime.runTurn(id, "write b.txt", chat))).kind, "uncertain");
+    const refused = await failure(runtime.runTurn(id, "write b.txt", chat));
+    assert.equal(refused.kind, "uncertain");
+    assert.equal(refused.replaySafe, false);
+    assert.equal(refused.notice, antigravityRefusedToolNotice);
     const events = await collect(runtime.runTurn(conversation, "write two", chat));
     assert.deepEqual(events.at(-1), { type: "answer", text: "done" });
     assert.deepEqual(reports, [[conversation, 1, false], [conversation, 2, true]]);
@@ -356,6 +359,10 @@ test("through the conversation worker, a first Turn rebinds SQLite and refused t
     assert.ok(bodies.includes("Plain answer"));
     assert.ok(bodies.includes("Antigravity skipped some tool calls that need approval and answered without them."));
     assert.ok(bodies.some((body) => typeof body === "string" && body.startsWith("Antigravity permission request declined")));
+    // The refused-tool Turn archives the clear notice, never the generic "can't confirm" one.
+    const archived = listMessages(database, session.id).filter((row) => row.direction === "agent").map((row) => row.body);
+    assert.ok(archived.includes(antigravityRefusedToolNotice));
+    assert.equal(archived.some((body) => body.startsWith("I can't confirm whether that turn completed")), false);
     const events = database.prepare("SELECT detail, created_by FROM events WHERE event_type = 'approval_unsupported' ORDER BY id").all();
     assert.deepEqual(events.map((row) => ({ ...row })), [
       { detail: "declined: no safe action preview; turn=completed; denials=2", created_by: "runtime:antigravity" },

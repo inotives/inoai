@@ -7,7 +7,7 @@ import { fixedTurnNotices, providerMismatchNotice } from "../conversation/conver
 import { completeMemoryReview, createEvent, createMemory, createMemoryReview, listMemories, listPendingMemoryProposals, maxReviewProposals, messagesForMemoryReview, softDeleteMemory, storeReviewProposals } from "../connectors/persistence/sqlite/legacy-database.js";
 import type { MemoryProposalRecord, MemoryRecord, MemoryReviewRecord, MessageRecord, ReviewProposalDraft, ReviewProposalSkip } from "../connectors/persistence/sqlite/legacy-database.js";
 import { openCodeAuthenticationNotice } from "../connectors/agent-runtime/opencode-runtime.js";
-import { antigravityAuthenticationNotice } from "../connectors/agent-runtime/antigravity-runtime.js";
+import { antigravityAuthenticationNotice, antigravityRefusedToolNotice } from "../connectors/agent-runtime/antigravity-runtime.js";
 import { anthropicApiAuthenticationNotice, anthropicApiMaxTokensNotice, anthropicApiRefusalNotice } from "../connectors/agent-runtime/anthropic-api-runtime.js";
 import {
   openAiCompatibleAuthenticationNotice, openAiCompatibleContextNotice, openAiCompatibleRequestRejectedNotice, openAiCompatibleStopNotices,
@@ -195,6 +195,7 @@ function fixedNotices(runtime: AgentRuntime): Set<string> {
     openAiCompatibleAuthenticationNotice,
     openAiCompatibleRequestRejectedNotice,
     openAiCompatibleContextNotice,
+    antigravityRefusedToolNotice,
     ...openAiCompatibleStopNotices,
     ...Object.values(openAiCompatibleStubs),
     localToolApprovalCardBody,
