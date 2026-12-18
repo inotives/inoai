@@ -16,6 +16,7 @@ see [README.md](README.md). For the architecture and folder layout, see
   - [Skills](#skills)
   - [Claude](#claude)
   - [OpenCode](#opencode)
+  - [Antigravity](#antigravity)
   - [Anthropic API](#anthropic-api)
   - [OpenAI-compatible API](#openai-compatible-api)
 - [Common Commands](#common-commands)
@@ -350,6 +351,41 @@ At `npm start`, inoai runs `opencode --version` and refuses to start with `OpenC
 - The free tier allows use only "from within OpenCode". inoai works today because it runs the stock CLI; a future OpenCode change could refuse these runs, which shows up as the OpenCode authentication notice.
 
 **Permissive defaults.** OpenCode's built-in rules allow shell commands and file edits, and only a few actions ask (such as file tools outside the project or reading `.env` files). With default settings a Discord message can make OpenCode run commands and change files in the deployment folder; only the asking cases are rejected. inoai keeps your configured policy and never passes `--auto`, `--yolo`, or `--dangerously-skip-permissions`. For Codex-like behavior, set shell and edit to `ask` in your own OpenCode configuration.
+
+### Antigravity
+
+inoai runs the owner's installed Antigravity CLI, `agy`, in headless mode for each Turn, on the Google account `agy` is signed in with ([ADR 0034](docs/adr/0034-antigravity-runtime.md)). It uses no API key. `agy` must be on the PATH of the shell that runs `npm start`.
+
+```bash
+npm run validate -- --connect-dir inoai-connect-agy
+cp .env.sample inoai-connect-agy/.env
+# Edit inoai-connect-agy/.env: set AGENT_PROVIDER=antigravity, PROJECT_DIRECTORY, and your local Discord values.
+npm run validate -- --connect-dir inoai-connect-agy
+npm start -- --connect-dir inoai-connect-agy
+```
+
+`PROJECT_DIRECTORY` must be a folder that is not, and does not contain, the runtime home. Otherwise validate and startup refuse, as on Claude homes, because `agy` could read the home's `.env`.
+
+At `npm start`, inoai checks that `agy --version` runs and that `agy login --status` reports a sign-in, and, when `ANTIGRAVITY_MODEL` is set, that `agy models` lists it. It never reads `agy` settings or credential files.
+
+Optional settings:
+
+- `ANTIGRAVITY_MODEL`: a model ID from `agy models`. Blank uses your `agy` default.
+- `ANTIGRAVITY_EFFORT`: `none`, `low`, `medium`, `high`, `xhigh`, or `max`. Blank uses your `agy` default.
+- `ANTIGRAVITY_MODE`: `accept-edits` or `auto`, for chat Turns only (see below). Blank is the safe default.
+
+Other providers refuse these settings.
+
+**What the agent may do.** Run headless, `agy` approves workspace writes and "safe" shell commands on its own, so inoai passes session-only `--settings` on every run. `agy` never saves them, and inoai never edits your `agy` settings.
+
+- Chat Turns can read files. Every file write, shell command, web request, and MCP tool is refused, even where your own `agy` allow rules permit it. Discord then shows the Antigravity denial notice. Because `agy` ends a headless turn as soon as it refuses a tool, such a Turn has no answer: Discord shows "Antigravity stopped because a tool it tried is not allowed in chat; nothing was run." Rephrase the request, or opt in per home with `ANTIGRAVITY_MODE`. `accept-edits` allows file writes in the project. `auto` uses `agy`'s own auto mode, which runs workspace edits and commands it judges safe without asking.
+- Task Runs can read files and write only inside their result folder. They cannot write in the project or run shell commands, whatever `ANTIGRAVITY_MODE` says. Two limits remain. In `auto` mode, which is the headless base mode, `agy` treats the system temporary folder as writable. Your own global `write_file` allow rules in `agy` can also widen where a Task Run may write.
+- Every run is denied the home's `.env`.
+- `connections.json` is ignored with a startup warning. `agy` keeps using its own MCP config.
+
+**Sessions and history.** The first Turn creates an `agy` conversation, and later Turns resume it with `--conversation`. `agent.md` and the Equipped Role are sent before every prompt, because `agy` has no system-prompt setting. `agy` also reads `AGENTS.md` or `GEMINI.md` in the project folder and your global `~/.gemini/GEMINI.md`. Every Turn and every daily Memory Review is saved in your `agy` conversation history. Headless conversations are hidden from Remote Control lists. A Memory Review runs in a temporary folder with every tool denied. Antigravity homes keep global FIFO; there is no cross-session concurrency.
+
+**Live check.** `INOAI_LIVE_AGY=1 node --test dist/inoai/test/agent-runtime/antigravity-live.test.js` runs the opt-in live test against your signed-in `agy` after `npm run build`. It uses real Antigravity quota (about ten calls) and creates its folders under `demo-test/`, then removes them.
 
 ### Anthropic API
 

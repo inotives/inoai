@@ -17,7 +17,7 @@ An authorized person identified by a Chat Transport and workspace. V1 seeds only
 _Avoid_: Account, author
 
 **Agent Runtime**:
-The system that performs agent turns for inoai: a local CLI (Codex, Claude CLI, or OpenCode), the Anthropic Messages API (`anthropic-api`), or an OpenAI-compatible chat completions endpoint (`openai-compatible`).
+The system that performs agent turns for inoai: a local CLI (Codex, Claude CLI, OpenCode, or Antigravity), the Anthropic Messages API (`anthropic-api`), or an OpenAI-compatible chat completions endpoint (`openai-compatible`).
 _Avoid_: Model, bot
 
 **Agent Instance**:
