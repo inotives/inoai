@@ -28,7 +28,7 @@ type Result = NonNullable<StreamEvent["result"]>;
 type Attempt = { spawnFailed: boolean; timedOut: boolean; mismatched: boolean; exitCode: number | null; result?: Result; stepDenials: number; stderrDenials: number };
 
 /** The `agy` settings for one run, passed with `--settings` and never saved by `agy`. */
-export type AntigravitySettings = { agentMode: string; toolPermission?: "request-review"; permissions: { allow?: string[]; deny: string[] } };
+export type AntigravitySettings = { agentMode: string; toolPermission?: "request-review"; permissions: { allow?: string[]; ask?: string[]; deny: string[] } };
 
 // Called at most once per Turn with only the Agent Session ID, a denial count, and whether the Turn answered.
 export type AntigravityPermissionDenialListener = (sessionId: string, count: number, completed: boolean) => void;
@@ -130,18 +130,27 @@ export class AntigravityRuntime implements AgentRuntime {
     this.sessions.set(sessionId, { projectPath, instructions, conversationId: orphaned ? undefined : sessionId, orphaned });
   }
 
-  /** The settings for one Turn. A missing policy is read-only, never chat (`TurnToolPolicy`). */
-  settingsFor(policy: TurnToolPolicy | undefined): AntigravitySettings {
+  /**
+   * The settings for one Turn in `projectPath`. A missing policy is read-only, never chat (`TurnToolPolicy`).
+   * agy has no headless normal mode: `agentMode` `""` behaves as `auto`, which approves workspace writes and "safe"
+   * commands. Ask rules (refused headlessly) and deny rules therefore carry the policy (IP-0012 D1b, D2).
+   */
+  settingsFor(policy: TurnToolPolicy | undefined, projectPath: string): AntigravitySettings {
     const envDeny = this.protectedFiles.flatMap((file) => [`read_file(${file})`, `write_file(${file})`]);
     const effective = policy ?? { mode: "read-only" };
     switch (effective.mode) {
-      case "chat":
-        // D1, D7: normal mode unless the owner opted in; the owner's own toolPermission is kept.
-        return { agentMode: this.mode ?? "", permissions: { deny: envDeny } };
+      case "chat": {
+        // D1b, D7: every write, shell, web, and MCP call is asked, so refused, unless the owner opted in. An ask rule
+        // holds even under the owner's always-proceed and beats the owner's allow rules.
+        const ask = this.mode === "auto" ? [] : [...(this.mode === "accept-edits" ? [] : ["write_file(*)"]),
+          "command(*)", "read_url(*)", "execute_url(*)", "mcp(*)"];
+        return { agentMode: this.mode ?? "", permissions: { ...(ask.length ? { ask } : {}), deny: envDeny } };
+      }
       case "task":
-        // D2, D7: no shell, writes only in the result folder, and a global always-proceed cannot bypass it.
+        // D2, D7: no shell, no project writes, writes only in the result folder, and a global always-proceed cannot
+        // bypass it. Other writes outside the workspace are refused because agy cannot approve them headlessly.
         return { agentMode: "", toolPermission: "request-review",
-          permissions: { allow: [`write_file(${effective.writeRoot})`], deny: ["command(*)", ...envDeny] } };
+          permissions: { allow: [`write_file(${effective.writeRoot})`], deny: ["command(*)", `write_file(${projectPath})`, ...envDeny] } };
       case "read-only":
         return { agentMode: "", toolPermission: "request-review", permissions: { deny: ["command(*)", "write_file(*)", ...envDeny] } };
     }
@@ -244,7 +253,7 @@ export class AntigravityRuntime implements AgentRuntime {
     const active: ActiveTurn = { keys: new Set([sessionId]) };
     this.active.set(sessionId, active);
     try {
-      const attempt = yield* this.attempt(session, personaPrompt(session.instructions, prompt), this.settingsFor(options.toolPolicy), active);
+      const attempt = yield* this.attempt(session, personaPrompt(session.instructions, prompt), this.settingsFor(options.toolPolicy, session.projectPath), active);
       const { result } = attempt;
       const response = typeof result?.response === "string" ? result.response : "";
       const answered = !attempt.spawnFailed && !attempt.mismatched && !attempt.timedOut && !active.cancelRequested

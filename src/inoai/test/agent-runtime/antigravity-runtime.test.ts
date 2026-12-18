@@ -238,18 +238,20 @@ test("the --settings JSON matches each policy and always denies the runtime home
   const fake = await fakeCli([{ lines: success() }]);
   try {
     const env = ["read_file(/home/inoai-connect/.env)", "write_file(/home/inoai-connect/.env)"];
+    const ask = ["write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "mcp(*)"];
     const normal = await runtimeFor(fake);
-    assert.deepEqual(normal.settingsFor({ mode: "chat" }), { agentMode: "", permissions: { deny: env } });
-    assert.deepEqual((await runtimeFor(fake, { mode: "accept-edits" })).settingsFor({ mode: "chat" }), { agentMode: "accept-edits", permissions: { deny: env } });
-    assert.deepEqual((await runtimeFor(fake, { mode: "auto" })).settingsFor({ mode: "chat" }), { agentMode: "auto", permissions: { deny: env } });
-    // Task Runs ignore ANTIGRAVITY_MODE and pin request-review.
-    assert.deepEqual((await runtimeFor(fake, { mode: "auto" })).settingsFor({ mode: "task", writeRoot: "/home/inoai-connect/results/4/9" }), {
+    assert.deepEqual(normal.settingsFor({ mode: "chat" }, "/p"), { agentMode: "", permissions: { ask, deny: env } });
+    assert.deepEqual((await runtimeFor(fake, { mode: "accept-edits" })).settingsFor({ mode: "chat" }, "/p"),
+      { agentMode: "accept-edits", permissions: { ask: ask.slice(1), deny: env } });
+    assert.deepEqual((await runtimeFor(fake, { mode: "auto" })).settingsFor({ mode: "chat" }, "/p"), { agentMode: "auto", permissions: { deny: env } });
+    // Task Runs ignore ANTIGRAVITY_MODE, pin request-review, and deny the project explicitly.
+    assert.deepEqual((await runtimeFor(fake, { mode: "auto" })).settingsFor({ mode: "task", writeRoot: "/home/inoai-connect/results/4/9" }, "/p"), {
       agentMode: "", toolPermission: "request-review",
-      permissions: { allow: ["write_file(/home/inoai-connect/results/4/9)"], deny: ["command(*)", ...env] },
+      permissions: { allow: ["write_file(/home/inoai-connect/results/4/9)"], deny: ["command(*)", "write_file(/p)", ...env] },
     });
     const readOnly = { agentMode: "", toolPermission: "request-review", permissions: { deny: ["command(*)", "write_file(*)", ...env] } };
-    assert.deepEqual(normal.settingsFor({ mode: "read-only" }), readOnly);
-    assert.deepEqual(normal.settingsFor(undefined), readOnly);
+    assert.deepEqual(normal.settingsFor({ mode: "read-only" }, "/p"), readOnly);
+    assert.deepEqual(normal.settingsFor(undefined, "/p"), readOnly);
     // The settings reach argv unchanged; a Turn without a policy is read-only.
     const id = await normal.createSession("/tmp", "Persona");
     await collect(normal.runTurn(id, "hi"));
@@ -348,7 +350,8 @@ test("through the conversation worker, a first Turn rebinds SQLite and refused t
     assert.equal(getSession(database, session.id)!.agent_session_id, conversation);
     const calls = (await fake.calls()).filter((call) => call.argv.includes("--input-format"));
     assert.equal(calls[1].argv[calls[1].argv.indexOf("--conversation") + 1], conversation);
-    assert.deepEqual(settingsArg(calls[0]), { agentMode: "", permissions: { deny: [`read_file(${home.envFile})`, `write_file(${home.envFile})`] } });
+    assert.deepEqual(settingsArg(calls[0]), { agentMode: "", permissions: { ask: ["write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "mcp(*)"],
+      deny: [`read_file(${home.envFile})`, `write_file(${home.envFile})`] } });
     const bodies = sends.map((args) => args[1]);
     assert.ok(bodies.includes("Plain answer"));
     assert.ok(bodies.includes("Antigravity skipped some tool calls that need approval and answered without them."));
