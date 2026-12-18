@@ -18,7 +18,7 @@ Record project updates where they belong, not here:
 
 Change this file only when a new hard limit, approval, or routing pointer applies to all work in the repository. Give the reason with each rule, so a later reader can tell whether it still applies.
 
-inoai is a local TypeScript bridge between a chat transport and a coding-agent runtime. V1 uses Discord with one of five runtimes: Codex CLI (the owner's ChatGPT sign-in), Claude CLI (the owner's Claude subscription sign-in), OpenCode (its configured provider), the Anthropic Messages API (`anthropic-api`), or an OpenAI-compatible chat completions endpoint (`openai-compatible`, NVIDIA NIM by default). Only the two API runtimes use an API key, kept in the runtime home's `.env`. The `codex` and `claude` providers never use the OpenAI or Anthropic API or an API key ([ADR 0030](docs/adr/0030-anthropic-api-runtime.md), [ADR 0033](docs/adr/0033-openai-compatible-runtime.md)).
+inoai is a local TypeScript bridge between a chat transport and a coding-agent runtime. V1 uses Discord with one of six runtimes: Codex CLI (the owner's ChatGPT sign-in), Claude CLI (the owner's Claude subscription sign-in), OpenCode (its configured provider), Antigravity CLI (`agy`, the owner's Google sign-in), the Anthropic Messages API (`anthropic-api`), or an OpenAI-compatible chat completions endpoint (`openai-compatible`, NVIDIA NIM by default). Only the two API runtimes use an API key, kept in the runtime home's `.env`. The `codex` and `claude` providers never use the OpenAI or Anthropic API or an API key ([ADR 0030](docs/adr/0030-anthropic-api-runtime.md), [ADR 0033](docs/adr/0033-openai-compatible-runtime.md)).
 
 ## Feature workflow
 
@@ -60,6 +60,7 @@ specific to this repository:
 - For Roles and the Equipped Role, read `docs/adr/0031-equippable-roles.md`.
 - For external app connections (MCP servers in `connections.json`), read `docs/adr/0032-external-app-connections.md`.
 - For the `openai-compatible` runtime, its local tools, and tool approvals, read `docs/adr/0033-openai-compatible-runtime.md`.
+- For the `antigravity` runtime and the permissions inoai sets on each `agy` run, read `docs/adr/0034-antigravity-runtime.md`.
 
 ## Architecture
 
@@ -67,7 +68,7 @@ specific to this repository:
 - A deployment folder contains the core executable, sibling SPA UI bundle, and one or more ignored `inoai-connect*` runtime homes (older homes may use `.inoai-connect*`).
 - Each runtime home is an independent Agent Instance with its own `.env`, `agent.md`, `roles/` folder, optional `connections.json`, SQLite archive, Memory, approvals, and lock file.
 - An Agent Instance has at most one Equipped Role (ADR 0031). The role file `roles/<role-id>.md` is appended after `agent.md` and ranks below it and inoai safety rules. Only the owner equips a role, from Discord, the CLI, or the UI; the agent cannot change its own role. Bootstrap copies the vendored awesome-copilot role catalog (MIT) only when it creates `roles/`.
-- Each runtime home selects one chat transport and one agent-runtime provider. Discord is the only V1 transport; Codex, Claude CLI (Phase 5a), OpenCode (Phase 5b), the Anthropic API (`anthropic-api`, IP-0007), and an OpenAI-compatible API (`openai-compatible`, IP-0010) are the V1 agent runtimes. Provider seams are deliberately narrow for later adapters.
+- Each runtime home selects one chat transport and one agent-runtime provider. Discord is the only V1 transport; Codex, Claude CLI (Phase 5a), OpenCode (Phase 5b), the Anthropic API (`anthropic-api`, IP-0007), an OpenAI-compatible API (`openai-compatible`, IP-0010), and Antigravity CLI (`antigravity`, IP-0012) are the V1 agent runtimes. Provider seams are deliberately narrow for later adapters.
 - The `openai-compatible` runtime runs inoai's own tool loop (ADR 0033). It reads the project folder without asking. A write, edit, or shell command in chat runs only after the owner clicks **Approve** on a Discord card. Task Runs may change files only inside their result folder and never run shell commands. Approved shell commands are not sandboxed.
 - The SPA UI reads the selected runtime home's SQLite file, Task `result.md` files, role files in `roles/`, and `connections.json` (ADR 0032; only each connection's name, type, allow list, and status reach UI data). Its only writes are Task create, edit, run now, pause, resume, and cancel (ADR 0026), and role equip and unequip (ADR 0031), through short-lived SQLite connections. Everything else is read-only. It never creates `roles/` or role files, and it never writes `connections.json`. It must never read `.env` or expose credentials, and UI data carries no role text.
 - The UI server listens on `127.0.0.1` by default and binds only to one private LAN IPv4 address when `--host` names it. Its Host checks, routes, and write checks are in [`docs/repository-structure.md`](docs/repository-structure.md#ui-server); keep them when changing `src/ui/`.
@@ -90,6 +91,7 @@ common words. Keep paths, identifiers, and command names exact.
 - Keep per-Session turns FIFO. Never process two turns for the same Agent Session concurrently: the runtimes resume one CLI session per Agent Session, and two turns would corrupt it.
 - Chat-proposed Tasks need an owner click on their confirm card (ADR 0027). Store a proposal in `task_proposals` and change `tasks` only on confirm. Accept `inoai-task` blocks only from owner turns in normal conversations. Never archive or post the raw block.
 - Preserve the configured CLI's skills, MCP servers, sandbox, and approval policy. Never silently elevate permissions.
+- Exception: on `antigravity` homes inoai adds session-only ask and deny rules to every `agy` run (ADR 0034), because headless `agy` approves edits on its own. Never add a rule that allows more than ADR 0034 does.
 - Every bot ignores bot-authored messages. Cross-agent mentions inside a thread are not handoffs.
 - Keep secrets out of SQLite, logs, Discord, UI data, and committed files.
 - Exception: on `openai-compatible` homes, `agent_history` stores tool arguments verbatim (approved commands, paths, and write contents) and tool results with only value-shaped secrets masked (ADR 0033). inoai's own configuration handling never writes API keys to SQLite, but a key that an approved command or a file read prints is stored there unless it matches a masked key shape (`nvapi-`, `sk-`, and the other shapes in ADR 0033 "Masking").
@@ -107,4 +109,4 @@ This file is repository guidance, not an agent persona. The core copies a defaul
 
 ## V1 boundaries
 
-V1 targets macOS, owner-only access, local SQLite, Discord, and the five runtimes above. The SPA UI writes only Tasks (ADR 0026) and the Equipped Role (ADR 0031), and stays on loopback unless explicitly bound to a private LAN address. Connections (ADR 0032) apply to Claude homes only; other providers ignore `connections.json` with a startup warning. Delivered phases and their status are in `docs/implementation-phases.md`. Internet UI access, family access, cross-Agent-Instance Memory sharing, and other adapters wait until their phase is explicitly started.
+V1 targets macOS, owner-only access, local SQLite, Discord, and the six runtimes above. The SPA UI writes only Tasks (ADR 0026) and the Equipped Role (ADR 0031), and stays on loopback unless explicitly bound to a private LAN address. Connections (ADR 0032) apply to Claude homes only; other providers ignore `connections.json` with a startup warning. Delivered phases and their status are in `docs/implementation-phases.md`. Internet UI access, family access, cross-Agent-Instance Memory sharing, and other adapters wait until their phase is explicitly started.

@@ -13,6 +13,7 @@ import {
   OpenAICompatibleRuntime, openAiCompatibleAuthenticationNotice, openAiCompatibleContextNotice, openAiCompatibleRequestRejectedNotice,
   openAiCompatibleStopNotices, openAiCompatibleStubs,
 } from "../../connectors/agent-runtime/openai-compatible-runtime.js";
+import { AntigravityRuntime, antigravityAuthenticationNotice, antigravityRefusedToolNotice } from "../../connectors/agent-runtime/antigravity-runtime.js";
 import { legacyApprovalNotice, localToolApprovalCardBody } from "../../persistence/approval-records.js";
 import { archiveMessage, completeMemoryReview, confirmMemoryProposal, createMemory, createMemoryProposal, createMemoryReview, createSession, listEvents, listMemories, messagesForMemoryReview, openDatabase, rejectMemoryProposal, upsertUser } from "../../connectors/persistence/sqlite/legacy-database.js";
 import { createSqliteOperationalStore } from "../../connectors/persistence/sqlite/operational-store.js";
@@ -617,6 +618,25 @@ test("the openai-compatible fixed texts are excluded on any home, whatever the c
     assert.equal(notices.includes("Some tool actions were not run (refused, rejected, or expired). The answer was written without them."), true);
     for (const notice of notices) add("agent", notice);
     // The current runtime is Claude, so the openai-compatible texts must come from the fixed lists, not the runtime.
+    const { runtime, prompts } = fakeRuntime(script(fenced({ recap: "r", actions: [] })));
+    assert.deepEqual(await reviewSession(database, runtime, session.id, { maxChars: 20_000 }), { state: "empty" });
+    assert.equal(prompts.length, 0);
+  });
+});
+
+test("the antigravity fixed texts are excluded on any home, whatever the current runtime", async () => {
+  await withArchive(async ({ database, session, add }) => {
+    const kinds: RuntimeFailureKind[] = ["authentication", "usage", "pre_start", "timed_out", "cancelled", "uncertain", "session_missing", "context_exhausted", "history_unreadable"];
+    const identity = new AntigravityRuntime({ protectedFiles: [] });
+    const notices = [
+      ...kinds.map((kind) => runtimeFailureNotice(kind, identity)),
+      ...["codex", "claude", "opencode", "anthropic-api", "openai-compatible", "antigravity", "other"].map((stored) => providerMismatchNotice(stored, identity.displayName)),
+      providerMismatchNotice("antigravity", "Codex"),
+      antigravityAuthenticationNotice,
+      antigravityRefusedToolNotice,
+    ];
+    for (const notice of notices) add("agent", notice);
+    // The current runtime is Claude, so the antigravity texts must come from the fixed lists, not the runtime.
     const { runtime, prompts } = fakeRuntime(script(fenced({ recap: "r", actions: [] })));
     assert.deepEqual(await reviewSession(database, runtime, session.id, { maxChars: 20_000 }), { state: "empty" });
     assert.equal(prompts.length, 0);

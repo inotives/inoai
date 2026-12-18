@@ -34,8 +34,8 @@ test("rejects duplicates and unsafe identifiers before generating SQL", () => {
   assert.throws(() => renderProvisioningSql([{ ...planner, agentProvider: "invalid" as AgentProvisioningInput["agentProvider"] }]), /agentProvider must be/);
 });
 
-test("accepts every agent provider value, including openai-compatible", () => {
-  for (const agentProvider of ["codex", "claude", "opencode", "anthropic-api", "openai-compatible"] as const) {
+test("accepts every agent provider value, including antigravity", () => {
+  for (const agentProvider of ["codex", "claude", "opencode", "anthropic-api", "openai-compatible", "antigravity"] as const) {
     assert.equal(createProvisioningPlan([{ ...planner, agentProvider }])[0]!.agentProvider, agentProvider);
   }
 });

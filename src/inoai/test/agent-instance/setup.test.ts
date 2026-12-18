@@ -46,6 +46,21 @@ test("setup creates independent direct homes with private configuration and sepa
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test("setup offers antigravity and looks for the agy command", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inoai-create-antigravity-"));
+  try {
+    const project = join(root, "project");
+    await mkdir(project);
+    const looked: string[] = [];
+    const folder = join(root, "agent");
+    await createAgent(answers(["gem", folder, project, "antigravity", "fake.token", "123", "456", "789"]), async (name) => { looked.push(name); return true; });
+    assert.deepEqual(looked, ["agy"]);
+    assert.equal((await loadConfiguration(join(folder, ".env"))).agentProvider, "antigravity");
+    await assert.rejects(createAgent(answers(["gem2", join(root, "agent2"), project, "antigravity"]), async () => false),
+      /agy was not found on PATH\. Install and sign in to agy, then run setup again\./);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("direct folder management commands work while the runtime holds its lock", async () => {
   const root = await mkdtemp(join(tmpdir(), "inoai-direct-management-"));
   try {

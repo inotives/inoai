@@ -273,9 +273,9 @@ export class ApprovalRelay {
   }
 }
 
-// The headless Claude and OpenCode CLIs deny prompts themselves; this only reports each denied Turn once.
+// The headless Claude, OpenCode, and Antigravity CLIs deny prompts themselves; this only reports each denied Turn once.
 // It receives a count and whether the Turn answered, never tool names or input, so nothing raw can reach SQLite or Discord.
-function permissionDenialNotifier(database: OperationalStore, transport: ChatTransport, provider: "claude" | "opencode", name: string): (agentSessionId: string, count: number, completed: boolean) => void {
+function permissionDenialNotifier(database: OperationalStore, transport: ChatTransport, provider: "claude" | "opencode" | "antigravity", name: string): (agentSessionId: string, count: number, completed: boolean) => void {
   const declined = permissionDeclinedNotice(name);
   const skipped = permissionSkippedNotice(name);
   return (agentSessionId, count, completed) => {
@@ -304,4 +304,8 @@ export function claudePermissionDenialNotifier(database: OperationalStore, trans
 
 export function openCodePermissionDenialNotifier(database: OperationalStore, transport: ChatTransport): (agentSessionId: string, count: number, completed: boolean) => void {
   return permissionDenialNotifier(database, transport, "opencode", "OpenCode");
+}
+
+export function antigravityPermissionDenialNotifier(database: OperationalStore, transport: ChatTransport): (agentSessionId: string, count: number, completed: boolean) => void {
+  return permissionDenialNotifier(database, transport, "antigravity", "Antigravity");
 }

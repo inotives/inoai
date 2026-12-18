@@ -201,7 +201,7 @@ export class MemoryReviewScheduler {
     await this.database.expireDueMemoryProposals?.(seconds(now), actor);
     let enqueued = 0;
       if (!this.runtime.review) {
-        // Codex and OpenCode in V1: nothing is enqueued and every cursor stays where it is.
+        // Codex and OpenCode homes: nothing is enqueued and every cursor stays where it is.
         await this.database.createEvent({ session_id: null, message_id: null, event_type: "memory_review_skipped",
           detail: `${label}; reason=unsupported_runtime` }, actor);
       } else {

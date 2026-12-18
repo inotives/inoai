@@ -1,6 +1,6 @@
 # inoai implementation phases
 
-V1 proves a safe Discord-to-Codex conversation flow, with Claude CLI and OpenCode added as further runtimes in Phases 5a and 5b, using the local CLI's configured capabilities. IP-0007 adds a fourth runtime, `anthropic-api`, that calls the Anthropic Messages API with an API key. IP-0010 adds a fifth, `openai-compatible`, that runs inoai's own tool loop against an OpenAI-compatible endpoint with an API key. The Codex and Claude CLI runtimes still use only subscription sign-in. It does not add a scheduler or remote UI access. A later opt-in phase adds UI access from one selected private LAN address; Internet UI access remains out of scope.
+V1 proves a safe Discord-to-Codex conversation flow, with Claude CLI and OpenCode added as further runtimes in Phases 5a and 5b, using the local CLI's configured capabilities. IP-0007 adds a fourth runtime, `anthropic-api`, that calls the Anthropic Messages API with an API key. IP-0010 adds a fifth, `openai-compatible`, that runs inoai's own tool loop against an OpenAI-compatible endpoint with an API key. IP-0012 adds a sixth, `antigravity`, that runs the owner's signed-in Antigravity CLI (`agy`). The Codex and Claude CLI runtimes still use only subscription sign-in. It does not add a scheduler or remote UI access. A later opt-in phase adds UI access from one selected private LAN address; Internet UI access remains out of scope.
 
 ## Delivery status
 
@@ -449,3 +449,18 @@ Delivered:
 - History in the existing `agent_history` tables with no schema change, Memory Review as one tool-free request, token usage, and `inoai setup` support.
 
 No images, web tools, MCP tools, OS sandbox, auto-approve, compaction, cost recording, skill scripts, or Postgres support. The owner ran the live NIM check and accepted the feature on 2026-12-02. `moonshotai/kimi-k3.1-pro` passed the startup check, chat, and a multi-round tool Turn, then NIM returned HTTP 529 "Service temporarily overloaded" repeatedly. The remaining steps passed on `mistralai/mistral-large-4-1t-a52b`. A model list with a fallback model is backlog item BL-0071.
+
+## Antigravity CLI runtime (IP-0012)
+
+**Purpose:** add `AGENT_PROVIDER=antigravity`, a sixth Agent Runtime that runs the owner's installed and signed-in Antigravity CLI (`agy`) headlessly, with no API key. See [ADR 0034](adr/0034-antigravity-runtime.md) and [the provider section in INSTRUCTIONS.md](../INSTRUCTIONS.md#antigravity).
+
+Delivered:
+
+- Optional settings `ANTIGRAVITY_MODE` (`accept-edits` or `auto`, chat only), `ANTIGRAVITY_MODEL` (checked against `agy models` at startup), and `ANTIGRAVITY_EFFORT`. Other providers refuse them.
+- `AntigravityRuntime`: the prompt on stdin, sessions bound to `agy` conversation IDs, the persona before every prompt, usage, denial notices, failure mapping, cancel, and global FIFO.
+- Session-only permission settings on every run: chat refuses writes, shell, web, and MCP tools through ask rules unless the owner opts in; Task Runs deny shell and project writes and allow only the result folder; every run denies the home's `.env`. A working folder that contains the runtime home is refused at startup.
+- A clear notice when `agy` ends a Turn because it refused a tool.
+- Memory Review in a temporary folder with every tool denied.
+- `inoai setup` support and an opt-in live test (`INOAI_LIVE_AGY=1`).
+
+No Connections, ACP mode, sandbox setting, remote agents, or projects. `agy` has no headless normal mode, so the permission rules come from inoai (ADR 0034).

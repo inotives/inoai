@@ -5,7 +5,7 @@
 <h1 align="center">inoai</h1>
 
 <p align="center">
-  A local Discord bridge to your own signed-in coding-agent CLI (Codex, Claude Code, or OpenCode), or to the Anthropic API or an OpenAI-compatible API with your own API key.
+  A local Discord bridge to your own signed-in coding-agent CLI (Codex, Claude Code, OpenCode, or Antigravity), or to the Anthropic API or an OpenAI-compatible API with your own API key.
 </p>
 
 <p align="center">
@@ -33,7 +33,7 @@
 
 inoai is a local personal-agent bridge. It connects a Discord bot to a coding-agent CLI that is already installed and signed in on your machine, or to the Anthropic API or an OpenAI-compatible API, and it keeps operational conversation history and durable agent Memory in local SQLite.
 
-By default it drives the CLI you already use instead of calling a model API. Codex runs on your ChatGPT sign-in, Claude Code on your Claude subscription, and OpenCode on whatever provider it is configured with. With the `codex` and `claude` providers, inoai never calls the OpenAI or Anthropic API. With every CLI provider (`codex`, `claude`, and `opencode`), inoai never loosens the CLI's own permission policy. The separate `anthropic-api` provider calls the Anthropic Messages API directly with a Console API key from the runtime home's `.env`, billed to that key's organization ([ADR 0030](docs/adr/0030-anthropic-api-runtime.md)). The separate `openai-compatible` provider runs inoai's own agent loop against an OpenAI-compatible chat completions endpoint, NVIDIA NIM by default. It uses its own key from the runtime home's `.env`, and the endpoint bills or rate-limits that key's account ([ADR 0033](docs/adr/0033-openai-compatible-runtime.md)).
+By default it drives the CLI you already use instead of calling a model API. Codex runs on your ChatGPT sign-in, Claude Code on your Claude subscription, OpenCode on whatever provider it is configured with, and Antigravity (`agy`) on your Google sign-in. With the `codex` and `claude` providers, inoai never calls the OpenAI or Anthropic API. With the `codex`, `claude`, and `opencode` providers, inoai never loosens the CLI's own permission policy. With `antigravity`, inoai sets each run's permissions itself, because `agy` approves edits on its own when run headless: chat refuses writes, shell, web, and MCP tools unless you opt in ([ADR 0034](docs/adr/0034-antigravity-runtime.md)). The separate `anthropic-api` provider calls the Anthropic Messages API directly with a Console API key from the runtime home's `.env`, billed to that key's organization ([ADR 0030](docs/adr/0030-anthropic-api-runtime.md)). The separate `openai-compatible` provider runs inoai's own agent loop against an OpenAI-compatible chat completions endpoint, NVIDIA NIM by default. It uses its own key from the runtime home's `.env`, and the endpoint bills or rate-limits that key's account ([ADR 0033](docs/adr/0033-openai-compatible-runtime.md)).
 
 - An `@inoai` mention starts a dedicated Discord thread, and follow-ups in that thread continue the same Agent Session.
 - SQLite records users, sessions, messages, events, approvals, daily Recaps, and shared Memory, with audit fields and soft deletion in each runtime home.
