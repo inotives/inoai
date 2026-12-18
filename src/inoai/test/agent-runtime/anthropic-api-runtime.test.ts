@@ -7,9 +7,9 @@ import test from "node:test";
 import { bootstrapRuntimeHome } from "../../agent-instance/runtime-home.js";
 import type { Configuration } from "../../agent-instance/config.js";
 import { RuntimeFailure, reviewInstructions } from "../../agent-runtime/ports.js";
-import type { RuntimeEvent, RuntimeFailureKind } from "../../agent-runtime/ports.js";
+import type { ApiTurnConnections, RuntimeEvent, RuntimeFailureKind } from "../../agent-runtime/ports.js";
 import { createAnthropicApiClient } from "../../connectors/agent-runtime/anthropic-api-client.js";
-import { AnthropicApiRuntime, anthropicApiMaxTokensNotice, anthropicApiRefusalNotice, anthropicApiTools } from "../../connectors/agent-runtime/anthropic-api-runtime.js";
+import { AnthropicApiRuntime, anthropicApiMaxTokensNotice, anthropicApiMcpBeta, anthropicApiRefusalNotice, anthropicApiTools, connectionToolset } from "../../connectors/agent-runtime/anthropic-api-runtime.js";
 import type { AnthropicApiRuntimeOptions } from "../../connectors/agent-runtime/anthropic-api-runtime.js";
 import { openDatabase } from "../../connectors/persistence/sqlite/legacy-database.js";
 import { createSqliteOperationalStore } from "../../connectors/persistence/sqlite/operational-store.js";
@@ -124,9 +124,9 @@ async function fixture(t: test.TestContext) {
   return ctx;
 }
 
-async function collect(runtime: AnthropicApiRuntime, agentSessionId: string, prompt: string): Promise<RuntimeEvent[]> {
+async function collect(runtime: AnthropicApiRuntime, agentSessionId: string, prompt: string, connections?: ApiTurnConnections): Promise<RuntimeEvent[]> {
   const events: RuntimeEvent[] = [];
-  for await (const event of runtime.runTurn(agentSessionId, prompt)) events.push(event);
+  for await (const event of runtime.runTurn(agentSessionId, prompt, connections ? { connections } : undefined)) events.push(event);
   return events;
 }
 
@@ -563,4 +563,147 @@ test("review honours its abort signal, close, and a pre-aborted signal", async (
   await failsWith(preAborted.runtime.review("p", { signal: AbortSignal.abort() }), "cancelled", true);
   assert.equal(preAborted.api.calls.length, 0);
   assert.equal(ctx.count("agent_history"), 0);
+});
+
+// ---- Connections (ADR 0035) ----
+
+const mcpToken = "SENTINEL-MCP-TOKEN-never-stored";
+const mcpUrl = "https://sentinel-mcp.example/mcp";
+const connections: ApiTurnConnections = { apiServers: {
+  docs: { url: mcpUrl, authorizationToken: mcpToken, allow: ["search", "read"] },
+  open: { url: "https://open.example/mcp", allow: "all" },
+} };
+const toolsets = [
+  { type: "mcp_toolset", mcp_server_name: "docs", default_config: { enabled: false }, configs: { search: { enabled: true }, read: { enabled: true } } },
+  { type: "mcp_toolset", mcp_server_name: "open" },
+];
+const listing = { type: "mcp_tool_listing", mcp_server_name: "docs", tools: [{ name: "search", description: "Search", input_schema: { type: "object" } }] };
+const mcpUse = { type: "mcp_tool_use", id: "mcptoolu_1", name: "search", server_name: "open", input: { q: "x" } };
+const mcpResult = { type: "mcp_tool_result", tool_use_id: "mcptoolu_1", is_error: false, content: [{ type: "text", text: "found" }] };
+const mcpServers = [{ type: "url", name: "docs", url: mcpUrl, authorization_token: mcpToken }, { type: "url", name: "open", url: "https://open.example/mcp" }];
+
+test("the allow list maps to toolset configs: all, a list, and an empty list", () => {
+  assert.deepEqual(connectionToolset("a", "all"), { type: "mcp_toolset", mcp_server_name: "a" });
+  assert.deepEqual(connectionToolset("a", ["x"]), { type: "mcp_toolset", mcp_server_name: "a", default_config: { enabled: false }, configs: { x: { enabled: true } } });
+  assert.deepEqual(connectionToolset("a", []), { type: "mcp_toolset", mcp_server_name: "a", default_config: { enabled: false } });
+});
+
+test("a new thread freezes its toolsets and every request carries mcp_servers and the MCP beta; nothing stored holds the URL or token", async (t) => {
+  const ctx = await fixture(t);
+  const { runtime, api } = ctx.runtime([
+    { sse: streamed([listing, mcpUse, mcpResult, { type: "text", text: "a" }], "pause_turn") },
+    { sse: streamed([{ type: "text", text: "b" }], "end_turn") },
+    { sse: streamed([{ type: "text", text: "next" }], "end_turn") },
+  ]);
+  const { agentSessionId, sessionId } = await ctx.start(runtime);
+  const events = await collect(runtime, agentSessionId, "go", connections);
+  assert.deepEqual(events.filter((event) => event.type === "connection_status"), [
+    { type: "connection_status", connections: [{ name: "docs", status: "unknown" }, { name: "open", status: "unknown" }] },
+    { type: "connection_status", connections: [{ name: "docs", status: "connected" }, { name: "open", status: "connected" }] },
+  ]);
+  assert.deepEqual(events.at(-1), { type: "answer", text: "ab" });
+  // A later Turn with the same file reuses the frozen toolsets; the recorded listing is replayed and no status is seen.
+  await runtime.resumeSession(agentSessionId, ctx.deployment, "You are inoai.");
+  const second = await collect(runtime, agentSessionId, "again", connections);
+  assert.deepEqual(second.filter((event) => event.type === "connection_status").at(-1),
+    { type: "connection_status", connections: [{ name: "docs", status: "unknown" }, { name: "open", status: "unknown" }] });
+  assert.equal(api.calls.length, 3);
+  for (const { body, headers } of api.calls) {
+    assert.deepEqual(body.tools, [...anthropicApiTools, ...toolsets]);
+    assert.deepEqual(body.mcp_servers, mcpServers);
+    assert.equal(headers.get("anthropic-beta"), `server-side-fallback-2026-07-01,${anthropicApiMcpBeta}`);
+    assert.equal(body.fallbacks, "default");
+  }
+  assert.ok(JSON.stringify(api.calls[2]!.body.messages).includes("mcp_tool_listing"));
+  const stored = JSON.stringify(ctx.database.prepare("SELECT * FROM agent_history_sessions").all())
+    + JSON.stringify(ctx.database.prepare("SELECT * FROM agent_history").all());
+  assert.doesNotMatch(stored, /SENTINEL-MCP-TOKEN|sentinel-mcp\.example|open\.example/);
+  const frozen = await ctx.store.readOrCreateHistorySession(sessionId, agentSessionId, { systemJson: "x", toolsJson: "x", model }, "test");
+  assert.deepEqual(JSON.parse(frozen.toolsJson), [...anthropicApiTools, ...toolsets]);
+});
+
+test("a later file change keeps the frozen toolsets, uses the current URL and token, and a removed connection fails as connections_changed", async (t) => {
+  const ctx = await fixture(t);
+  const { runtime, api } = ctx.runtime([
+    { sse: streamed([{ type: "text", text: "one" }], "end_turn") },
+    { sse: streamed([{ type: "text", text: "two" }], "end_turn") },
+  ]);
+  const { agentSessionId } = await ctx.start(runtime);
+  await collect(runtime, agentSessionId, "go", connections);
+  await runtime.resumeSession(agentSessionId, ctx.deployment, "You are inoai.");
+  // The allow list changed, a token rotated, and a new connection was added: only URL and token follow the file.
+  const changed: ApiTurnConnections = { apiServers: {
+    docs: { url: mcpUrl, authorizationToken: "ROTATED", allow: "all" },
+    open: { url: "https://open.example/v2", allow: [] },
+    added: { url: "https://added.example/mcp", allow: "all" },
+  } };
+  await collect(runtime, agentSessionId, "again", changed);
+  assert.deepEqual(api.calls[1]!.body.tools, [...anthropicApiTools, ...toolsets]);
+  assert.deepEqual(api.calls[1]!.body.mcp_servers, [{ type: "url", name: "docs", url: mcpUrl, authorization_token: "ROTATED" },
+    { type: "url", name: "open", url: "https://open.example/v2" }]);
+  await runtime.resumeSession(agentSessionId, ctx.deployment, "You are inoai.");
+  await failsWith(collect(runtime, agentSessionId, "gone", { apiServers: { docs: connections.apiServers.docs! } }), "connections_changed");
+  await runtime.resumeSession(agentSessionId, ctx.deployment, "You are inoai.");
+  await failsWith(collect(runtime, agentSessionId, "none"), "connections_changed");
+  assert.equal(api.calls.length, 2, "no request after connections_changed");
+});
+
+test("a thread frozen without toolsets sends no mcp_servers or MCP beta and reports an empty status", async (t) => {
+  const ctx = await fixture(t);
+  const { runtime, api } = ctx.runtime([
+    { sse: streamed([{ type: "text", text: "one" }], "end_turn") },
+    { sse: streamed([{ type: "text", text: "two" }], "end_turn") },
+  ]);
+  const { agentSessionId } = await ctx.start(runtime);
+  await collect(runtime, agentSessionId, "go");
+  await runtime.resumeSession(agentSessionId, ctx.deployment, "You are inoai.");
+  const events = await collect(runtime, agentSessionId, "again", connections);
+  assert.deepEqual(events.filter((event) => event.type === "connection_status"), [{ type: "connection_status", connections: [] }]);
+  for (const { body, headers } of api.calls) {
+    assert.deepEqual(body.tools, anthropicApiTools);
+    assert.equal("mcp_servers" in body, false);
+    assert.equal(headers.get("anthropic-beta"), "server-side-fallback-2026-07-01");
+  }
+});
+
+test("a failed MCP tool result leaves the status unknown, and a refusal still reports statuses before its notice", async (t) => {
+  const ctx = await fixture(t);
+  const failed = { ...mcpResult, is_error: true };
+  const { runtime } = ctx.runtime([
+    { sse: streamed([mcpUse, failed, { type: "text", text: "no" }], "end_turn") },
+    { sse: streamed([listing], "refusal") },
+  ]);
+  const { agentSessionId } = await ctx.start(runtime);
+  const first = await collect(runtime, agentSessionId, "go", connections);
+  assert.deepEqual(first.filter((event) => event.type === "connection_status").at(-1),
+    { type: "connection_status", connections: [{ name: "docs", status: "unknown" }, { name: "open", status: "unknown" }] });
+  await runtime.resumeSession(agentSessionId, ctx.deployment, "You are inoai.");
+  const refused = await collect(runtime, agentSessionId, "again", connections);
+  assert.deepEqual(refused.slice(-2), [
+    { type: "connection_status", connections: [{ name: "docs", status: "connected" }, { name: "open", status: "unknown" }] },
+    { type: "answer", text: anthropicApiRefusalNotice }]);
+});
+
+test("a model without fallbacks sends only the MCP beta", async (t) => {
+  const ctx = await fixture(t);
+  const { runtime, api } = ctx.runtime([{ sse: streamed([{ type: "text", text: "ok" }], "end_turn") }], { model: "claude-haiku-5-5" });
+  const { agentSessionId } = await ctx.start(runtime);
+  await collect(runtime, agentSessionId, "hi", connections);
+  assert.equal(api.calls[0]!.headers.get("anthropic-beta"), anthropicApiMcpBeta);
+  assert.equal("fallbacks" in api.calls[0]!.body, false);
+});
+
+test("replay leaves out an unmatched mcp_tool_use before the final fallback block and keeps a matched one", async (t) => {
+  const ctx = await fixture(t);
+  const unmatched = { type: "mcp_tool_use", id: "mcptoolu_x", name: "search", server_name: "docs", input: {} };
+  const content = [unmatched, mcpUse, mcpResult, fallback, { type: "text", text: "c" }];
+  const { runtime, api } = ctx.runtime([
+    { sse: streamed(content, "end_turn") },
+    { sse: streamed([{ type: "text", text: "next" }], "end_turn") },
+  ]);
+  const { agentSessionId } = await ctx.start(runtime);
+  await collect(runtime, agentSessionId, "go", connections);
+  await runtime.resumeSession(agentSessionId, ctx.deployment, "You are inoai.");
+  await collect(runtime, agentSessionId, "again", connections);
+  assert.deepEqual(api.calls[1]!.body.messages, [user("go"), { role: "assistant", content: [mcpUse, mcpResult, fallback, { type: "text", text: "c" }] }, user("again")]);
 });
