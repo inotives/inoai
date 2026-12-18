@@ -26,7 +26,7 @@ export const toolDenialNote = "Some tool actions were not run (refused, rejected
 export const fixedTurnNotices: readonly string[] = [failureNotice, uncertainNotice, toolDenialNote];
 const providerNoticeKinds = new Set<RuntimeFailureKind>(["authentication", "usage", "session_missing", "context_exhausted", "history_unreadable"]);
 // A fixed map keeps an arbitrary stored provider value out of the notice text.
-const providerNames: Record<string, string> = { codex: "a Codex", claude: "a Claude", opencode: "an OpenCode", "anthropic-api": "an Anthropic API", "openai-compatible": "an OpenAI-compatible API" };
+const providerNames: Record<string, string> = { codex: "a Codex", claude: "a Claude", opencode: "an OpenCode", "anthropic-api": "an Anthropic API", "openai-compatible": "an OpenAI-compatible API", antigravity: "an Antigravity" };
 
 export function providerMismatchNotice(storedProvider: string, currentDisplayName: string): string {
   const owner = Object.hasOwn(providerNames, storedProvider) ? `${providerNames[storedProvider]} session` : "a session from a different agent provider";

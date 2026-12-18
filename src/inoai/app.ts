@@ -989,6 +989,9 @@ export async function run(args: string[], suppliedTransport?: ChatTransport, sup
           probeConcurrency = async () => true;
           break;
         }
+        case "antigravity":
+          // Wired in IP-0012 T-0004; until then an antigravity home refuses to start.
+          throw new Error("The antigravity provider is not available yet");
       }
     }
   } catch (error) {

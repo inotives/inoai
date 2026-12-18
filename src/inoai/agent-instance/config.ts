@@ -21,6 +21,13 @@ export type AnthropicApiEffort = (typeof anthropicApiEfforts)[number];
 const anthropicApiSettings = ["ANTHROPIC_API_KEY", "ANTHROPIC_API_MODEL", "ANTHROPIC_API_EFFORT"] as const;
 export const defaultAnthropicApiModel = "claude-opus-5-5";
 
+const antigravityModes = ["accept-edits", "auto"] as const;
+export type AntigravityMode = (typeof antigravityModes)[number];
+const antigravityEfforts = ["none", "low", "medium", "high", "xhigh", "max"] as const;
+export type AntigravityEffort = (typeof antigravityEfforts)[number];
+// Settings that only an antigravity home reads. Any other provider refuses them (IP-0012 D1, D4).
+const antigravitySettings = ["ANTIGRAVITY_MODE", "ANTIGRAVITY_MODEL", "ANTIGRAVITY_EFFORT"] as const;
+
 const openAiCompatibleEfforts = ["low", "medium", "high"] as const;
 export type OpenAiCompatibleReasoningEffort = (typeof openAiCompatibleEfforts)[number];
 // Settings that only an openai-compatible home reads. Other homes ignore them with a warning (IP-0010 D5).
@@ -57,7 +64,7 @@ export type Configuration = {
   discordStatusChannelId: string;
   discordTaskChannelId?: string;
   chatProvider: "discord";
-  agentProvider: "codex" | "claude" | "opencode" | "anthropic-api" | "openai-compatible";
+  agentProvider: "codex" | "claude" | "opencode" | "anthropic-api" | "openai-compatible" | "antigravity";
   // Compatibility types for retained PostgreSQL tooling. Normal loading omits these fields.
   postgresUrl?: string;
   postgresIsolationMode?: "application";
@@ -90,6 +97,12 @@ export type Configuration = {
   openAiCompatibleReasoningEffort?: OpenAiCompatibleReasoningEffort;
   /** `OPENAI_COMPATIBLE_MAX_TOKENS` for an openai-compatible home, or 16384 when unset. */
   openAiCompatibleMaxTokens?: number;
+  /** Owner opt-in from `ANTIGRAVITY_MODE`: the `agy` agent mode for chat Turns. Unset means normal mode. */
+  antigravityMode?: AntigravityMode;
+  /** `ANTIGRAVITY_MODEL` for an antigravity home. Unset means the owner's `agy` default. */
+  antigravityModel?: string;
+  /** `ANTIGRAVITY_EFFORT` for an antigravity home. Unset means the owner's `agy` default. */
+  antigravityEffort?: AntigravityEffort;
   /** Non-fatal configuration warnings for `validate` and startup to print. They name settings only, never values. */
   warnings?: string[];
   memoryReviewTime: string;
@@ -110,8 +123,8 @@ export function validateConfiguration(values: Record<string, string | undefined>
   if (values.CHAT_PROVIDER && values.CHAT_PROVIDER !== "discord") {
     issues.push("CHAT_PROVIDER must be discord");
   }
-  if (values.AGENT_PROVIDER && !["codex", "claude", "opencode", "anthropic-api", "openai-compatible"].includes(values.AGENT_PROVIDER)) {
-    issues.push("AGENT_PROVIDER must be codex, claude, opencode, anthropic-api, or openai-compatible");
+  if (values.AGENT_PROVIDER && !["codex", "claude", "opencode", "anthropic-api", "openai-compatible", "antigravity"].includes(values.AGENT_PROVIDER)) {
+    issues.push("AGENT_PROVIDER must be codex, claude, opencode, anthropic-api, openai-compatible, or antigravity");
   }
   const agentInstanceId = values.AGENT_INSTANCE_ID?.trim();
   const projectDirectory = values.PROJECT_DIRECTORY?.trim() || undefined;
@@ -141,6 +154,22 @@ export function validateConfiguration(values: Record<string, string | undefined>
     issues.push("CLAUDE_PROMPT_CACHE_TTL is only supported when AGENT_PROVIDER is claude");
   } else if (promptCacheTtl && promptCacheTtl !== "1h") {
     issues.push("CLAUDE_PROMPT_CACHE_TTL must be 1h or blank");
+  }
+  const antigravity = values.AGENT_PROVIDER === "antigravity";
+  for (const key of antigravitySettings) {
+    if (!antigravity && values[key]?.trim()) issues.push(`${key} is only supported when AGENT_PROVIDER is antigravity`);
+  }
+  const antigravityMode = antigravity ? values.ANTIGRAVITY_MODE?.trim() || undefined : undefined;
+  if (antigravityMode && !(antigravityModes as readonly string[]).includes(antigravityMode)) {
+    issues.push("ANTIGRAVITY_MODE must be accept-edits, auto, or blank");
+  }
+  const antigravityModel = antigravity ? values.ANTIGRAVITY_MODEL?.trim() || undefined : undefined;
+  if (antigravityModel && !/^[A-Za-z0-9][A-Za-z0-9._:\-]{0,127}$/.test(antigravityModel)) {
+    issues.push("ANTIGRAVITY_MODEL must start with a letter or digit and contain only letters, digits, and . _ : -");
+  }
+  const antigravityEffort = antigravity ? values.ANTIGRAVITY_EFFORT?.trim() || undefined : undefined;
+  if (antigravityEffort && !(antigravityEfforts as readonly string[]).includes(antigravityEffort)) {
+    issues.push("ANTIGRAVITY_EFFORT must be none, low, medium, high, xhigh, max, or blank");
   }
   // Messages name the setting only. They never include the key or another value.
   const anthropicApi = values.AGENT_PROVIDER === "anthropic-api";
@@ -217,6 +246,9 @@ export function validateConfiguration(values: Record<string, string | undefined>
       ...(openAiCompatibleReasoningEffort ? { openAiCompatibleReasoningEffort: openAiCompatibleReasoningEffort as OpenAiCompatibleReasoningEffort } : {}),
       openAiCompatibleMaxTokens: openAiCompatibleMaxTokens!,
     } : {}),
+    ...(antigravityMode ? { antigravityMode: antigravityMode as AntigravityMode } : {}),
+    ...(antigravityModel ? { antigravityModel } : {}),
+    ...(antigravityEffort ? { antigravityEffort: antigravityEffort as AntigravityEffort } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
     memoryReviewTime: values.MEMORY_REVIEW_TIME!,
     memoryReviewMaxChars: limit,

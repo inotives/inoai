@@ -99,7 +99,7 @@ test("rejects a malformed Claude model and names unsupported agent providers", (
   for (const provider of ["other", "OpenCode", "opencode "]) {
     assert.throws(() => validateConfiguration({ ...validValues, AGENT_PROVIDER: provider }), (error: unknown) => {
       assert(error instanceof ConfigurationError);
-      assert.match(error.message, /AGENT_PROVIDER must be codex, claude, opencode, anthropic-api, or openai-compatible/);
+      assert.match(error.message, /AGENT_PROVIDER must be codex, claude, opencode, anthropic-api, openai-compatible, or antigravity/);
       return true;
     });
   }
@@ -391,4 +391,45 @@ test("ignores openai-compatible settings on other homes with a warning that name
   // An openai-compatible home warns about stray anthropic-api settings in the same way.
   assert.deepEqual(validateConfiguration({ ...openAi, ANTHROPIC_API_KEY: "sk-ant" }).warnings,
     ["ANTHROPIC_API_KEY is ignored because AGENT_PROVIDER is not anthropic-api"]);
+});
+
+const antigravity = { ...validValues, AGENT_PROVIDER: "antigravity" };
+
+test("accepts the antigravity provider with optional mode, model, and effort", () => {
+  const plain = validateConfiguration(antigravity);
+  assert.equal(plain.agentProvider, "antigravity");
+  assert.equal(plain.antigravityMode, undefined);
+  assert.equal(plain.antigravityModel, undefined);
+  assert.equal(plain.antigravityEffort, undefined);
+  for (const mode of ["accept-edits", "auto"]) {
+    assert.equal(validateConfiguration({ ...antigravity, ANTIGRAVITY_MODE: mode }).antigravityMode, mode);
+  }
+  for (const effort of ["none", "low", "medium", "high", "xhigh", "max"]) {
+    assert.equal(validateConfiguration({ ...antigravity, ANTIGRAVITY_EFFORT: effort }).antigravityEffort, effort);
+  }
+  assert.equal(validateConfiguration({ ...antigravity, ANTIGRAVITY_MODEL: " gemini-4-hydrogen-high " }).antigravityModel, "gemini-4-hydrogen-high");
+  const blank = validateConfiguration({ ...antigravity, ANTIGRAVITY_MODE: " ", ANTIGRAVITY_MODEL: "", ANTIGRAVITY_EFFORT: " " });
+  assert.equal(blank.antigravityMode, undefined);
+  assert.equal(blank.antigravityModel, undefined);
+  assert.equal(blank.antigravityEffort, undefined);
+});
+
+test("rejects bad antigravity values", () => {
+  for (const mode of ["plan", "Auto", "always-proceed", "default"]) {
+    assertIssue({ ...antigravity, ANTIGRAVITY_MODE: mode }, /ANTIGRAVITY_MODE must be accept-edits, auto, or blank/, `mode ${mode}`);
+  }
+  for (const effort of ["minimal", "HIGH", "1"]) {
+    assertIssue({ ...antigravity, ANTIGRAVITY_EFFORT: effort }, /ANTIGRAVITY_EFFORT must be none, low, medium, high, xhigh, max, or blank/, `effort ${effort}`);
+  }
+  for (const model of ["-x", "gemini 4", "a/b", "m;rm", "x".repeat(129)]) {
+    assertIssue({ ...antigravity, ANTIGRAVITY_MODEL: model }, /ANTIGRAVITY_MODEL must start with a letter or digit/, `model ${model}`);
+  }
+});
+
+test("rejects antigravity settings on other providers", () => {
+  for (const provider of ["codex", "claude", "opencode"]) {
+    for (const [key, value] of [["ANTIGRAVITY_MODE", "auto"], ["ANTIGRAVITY_MODEL", "gemini-4-hydrogen-high"], ["ANTIGRAVITY_EFFORT", "high"]]) {
+      assertIssue({ ...validValues, AGENT_PROVIDER: provider, [key]: value }, new RegExp(`${key} is only supported when AGENT_PROVIDER is antigravity`), `${provider} ${key}`);
+    }
+  }
 });
