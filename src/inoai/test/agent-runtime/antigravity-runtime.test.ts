@@ -276,7 +276,7 @@ test("a Task Run denies the project by its configured and real path and allows t
     const id = await runtime.createSession(join(root, "project-link"), "Persona");
     await collect(runtime.runTurn(id, "hi", { toolPolicy: { mode: "task", writeRoot: join(root, "home-link", "results", "1", "1") } }));
     const permissions = settingsArg((await fake.calls())[0]).permissions as { allow: string[]; deny: string[] };
-    assert.deepEqual(permissions.allow, [`write_file(${join(root, "home", "results", "1", "1")})`]);
+    assert.deepEqual(permissions.allow, [`write_file(${join(root, "home-link", "results", "1", "1")})`, `write_file(${join(root, "home", "results", "1", "1")})`]);
     assert.ok(permissions.deny.includes(`write_file(${join(root, "project-link")})`));
     assert.ok(permissions.deny.includes(`write_file(${join(root, "project")})`));
   } finally {
