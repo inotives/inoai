@@ -63,7 +63,7 @@ export async function getMacProcessStartTime(pid: number): Promise<string | unde
 
 export class InvalidRuntimeHomeError extends Error {
   constructor(connectDirectory: string) {
-    super(`Runtime home must be a direct-child .inoai-connect* or .robin-* directory: ${connectDirectory}`);
+    super(`Runtime home must be a direct-child inoai-connect*, .inoai-connect*, or .robin-* directory: ${connectDirectory}`);
     this.name = "InvalidRuntimeHomeError";
   }
 }
@@ -75,11 +75,24 @@ export class UnsafeRuntimeHomeError extends Error {
   }
 }
 
-export function resolveRuntimeHome(launchDirectory: string, connectDirectory = ".inoai-connect"): RuntimeHome {
+/**
+ * Picks the folder for a home named implicitly (the default home or `--agent <name>`): the existing dot folder
+ * `.<name>` keeps working, otherwise the visible `<name>` is used.
+ */
+export function implicitHomeName(launchDirectory: string, name: string): string {
+  try {
+    lstatSync(join(launchDirectory, `.${name}`));
+    return `.${name}`;
+  } catch {
+    return name;
+  }
+}
+
+export function resolveRuntimeHome(launchDirectory: string, connectDirectory = implicitHomeName(launchDirectory, "inoai-connect")): RuntimeHome {
   const direct = connectDirectory.startsWith("direct:");
   if (direct && !isAbsolute(connectDirectory.slice("direct:".length))) throw new InvalidRuntimeHomeError(connectDirectory);
   if (!direct && (
-    (!connectDirectory.startsWith(".inoai-connect") && !connectDirectory.startsWith(".robin-")) ||
+    (!connectDirectory.startsWith(".inoai-connect") && !connectDirectory.startsWith("inoai-connect") && !connectDirectory.startsWith(".robin-")) ||
     connectDirectory.includes("/") ||
     connectDirectory.includes("\\")
   )) {

@@ -14,6 +14,7 @@ import {
   bootstrapRuntimeHome,
   getMacProcessStartTime,
   InvalidRuntimeHomeError,
+  resolveRuntimeHome,
   RuntimeHomeLockedError,
   UnsafeRuntimeHomeError,
 } from "../../agent-instance/runtime-home.js";
@@ -256,6 +257,26 @@ test("rejects runtime homes outside the deployment folder", async () => {
   await assert.rejects(bootstrapRuntimeHome("/tmp", "/tmp/.inoai-connect"), InvalidRuntimeHomeError);
 });
 
+test("accepts a visible inoai-connect runtime home and refuses other visible names", () => {
+  assert.equal(resolveRuntimeHome("/tmp/deploy", "inoai-connect-x").directory, "/tmp/deploy/inoai-connect-x");
+  assert.equal(resolveRuntimeHome("/tmp/deploy", "inoai-connect").directory, "/tmp/deploy/inoai-connect");
+  assert.equal(resolveRuntimeHome("/tmp/deploy", ".inoai-connect-x").directory, "/tmp/deploy/.inoai-connect-x");
+  for (const name of ["inoai-connect-x/y", "robin-x", "other"]) {
+    assert.throws(() => resolveRuntimeHome("/tmp/deploy", name), InvalidRuntimeHomeError);
+  }
+});
+
+test("the default runtime home keeps an existing dot folder, otherwise it is visible", async () => {
+  const deployment = await temporaryDeployment();
+  try {
+    assert.equal(resolveRuntimeHome(deployment).directory, join(deployment, "inoai-connect"));
+    await mkdir(join(deployment, ".inoai-connect"));
+    assert.equal(resolveRuntimeHome(deployment).directory, join(deployment, ".inoai-connect"));
+  } finally {
+    await rm(deployment, { recursive: true, force: true });
+  }
+});
+
 test("accepts a Robin test runtime home", async () => {
   const deployment = await temporaryDeployment();
   try {
@@ -387,7 +408,7 @@ test("startup bootstraps and locks the default runtime home", async () => {
     await writeFile(home.envFile, validEnv);
     const instance = await start(deployment);
     try {
-      assert.equal(instance.runtimeHome.directory, join(deployment, ".inoai-connect"));
+      assert.equal(instance.runtimeHome.directory, join(deployment, "inoai-connect"));
       await assert.rejects(start(deployment), RuntimeHomeLockedError);
     } finally {
       await instance.release();
@@ -503,6 +524,7 @@ test("the executable validates --connect-dir without connecting", async () => {
     assert.equal(code, 0);
     await assert.rejects(stat(join(deployment, ".inoai-connect-2", "inoai.lock")));
     await assert.rejects(stat(join(deployment, ".inoai-connect", "inoai.lock")));
+    await assert.rejects(stat(join(deployment, "inoai-connect", "inoai.lock")));
   } finally {
     await rm(deployment, { recursive: true, force: true });
   }
@@ -1003,7 +1025,7 @@ test("role CLI list, show, equip, and unequip work under a live runtime lock", a
     for (const bad of [[], ["equip"], ["equip", "planner", "extra"], ["show", "planner"], ["unequip", "planner"], ["delete"], ["equip", "--connect-dir"]]) {
       const usage = await runCli(deployment, ["role", ...bad]);
       assert.equal(usage.code, 1);
-      assert.match(usage.stderr, /Usage: inoai role <list\|show\|equip <id>\|unequip> \[--connect-dir \.inoai-connect\*\]/);
+      assert.match(usage.stderr, /Usage: inoai role <list\|show\|equip <id>\|unequip> \[--connect-dir inoai-connect\*\]/);
     }
 
     // A live CLI never creates roles/ or role files.

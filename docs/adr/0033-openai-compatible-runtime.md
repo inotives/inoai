@@ -151,7 +151,7 @@ A failure is replay-safe only when the stream produced no output and no tool ran
 With no tool policy, the runtime uses read-only mode: reads only.
 
 - **Paths.** Relative paths resolve against the working folder (the Session's `projectPath`). Absolute paths are accepted. The real path, after symlinks, must stay inside the working folder. For a new file, the nearest existing parent is checked.
-- **Protected paths.** The file tools refuse these, reads included, after symlinks are resolved: any `.inoai-connect*` or `.robin-*` folder and everything under it, the current runtime home, any file named `.env` or `.env.*`, and anything under a `.git` folder. Names are compared in any letter case. `list_dir` and `search_files` skip them silently.
+- **Protected paths.** The file tools refuse these, reads included, after symlinks are resolved: any `inoai-connect*`, `.inoai-connect*`, or `.robin-*` folder and everything under it (visible `inoai-connect*` added by RF-0003, 2026-12-12), the current runtime home, any file named `.env` or `.env.*`, and anything under a `.git` folder. Names are compared in any letter case. `list_dir` and `search_files` skip them silently.
 - **Task write root.** In a Task Run, the run's result folder (`<runtime home>/results/<task-id>/<run-id>`) is the only exception. Each level below it is checked with lstat, and a symlink is refused. `result.md` there is refused, because inoai writes it.
 - **Safe reads.** Files are opened with `O_RDONLY|O_NONBLOCK|O_NOFOLLOW`, and fstat must report a regular file. FIFOs, devices, and sockets are refused or skipped.
 - **Safe writes.** The new content goes to a temp file in the same folder. After approval, inoai re-checks that the real path is unchanged, the file is a regular file with one hard link, and its content hash equals the hash taken at preview. Any difference refuses the write with `Refused: the file changed after the preview.` The temp file is then renamed over the target.
@@ -177,7 +177,7 @@ Other key shapes are not masked. The keyword heuristic in `secretLike` (`token =
 - The environment holds only `PATH`, `HOME`, `LANG`, `TMPDIR`, and `TERM=dumb`. Nothing from `.env` and no key.
 - After 120 seconds, or on cancel, inoai sends SIGTERM to the process group, then SIGKILL after 5 seconds. The call settles when the shell exits, plus a 2-second drain deadline, so a background child cannot hold it open.
 - The model gets the exit status plus merged stdout and stderr, masked and capped at 32 KB.
-- **Mention rule.** No card is posted, and the call is refused, when the command text mentions `.env`, `.inoai-connect`, `.robin-`, `.git/`, or the runtime home's path, in any letter case. This guards against obvious mistakes. It is not a sandbox.
+- **Mention rule.** No card is posted, and the call is refused, when the command text mentions `.env`, `inoai-connect` (with or without a leading dot; widened by RF-0003, 2026-12-12), `.robin-`, `.git/`, or the runtime home's path, in any letter case. This guards against obvious mistakes. It is not a sandbox.
 
 **The shell is not sandboxed.** An approved command runs with the owner's full user permissions. It can read, change, or send anything the owner can, including files outside the project folder and network services. The exact command that the owner approved is the only control. A background process that an approved command starts keeps running after the command returns, even after inoai stops. The shell card says both.
 

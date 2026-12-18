@@ -186,14 +186,14 @@ function maskKeepingLines(text: string): string {
 }
 
 /**
- * The fail-closed shell mention rule (M2): true when the command text mentions `.env`, `.inoai-connect`, `.robin-`,
- * `.git/`, or the runtime home path (as given or as its real path). Case is ignored. This is a guard against obvious
- * mistakes, not a sandbox.
+ * The fail-closed shell mention rule (M2): true when the command text mentions `.env`, `inoai-connect` (with or without
+ * a leading dot), `.robin-`, `.git/`, or the runtime home path (as given or as its real path). Case is ignored. This is
+ * a guard against obvious mistakes, not a sandbox.
  */
 export async function commandMentionsProtectedPath(command: string, runtimeHomePath: string): Promise<boolean> {
   const text = command.toLowerCase();
   const homes = [resolve(runtimeHomePath), await realpath(runtimeHomePath).catch(() => resolve(runtimeHomePath))];
-  return [".env", ".inoai-connect", ".robin-", ".git/", ...homes.map((home) => home.toLowerCase())].some((needle) => text.includes(needle));
+  return [".env", "inoai-connect", ".robin-", ".git/", ...homes.map((home) => home.toLowerCase())].some((needle) => text.includes(needle));
 }
 
 function inside(child: string, root: string): boolean {
@@ -202,7 +202,7 @@ function inside(child: string, root: string): boolean {
 
 function protectedName(name: string): boolean {
   const lower = name.toLowerCase();
-  return lower.startsWith(".inoai-connect") || lower.startsWith(".robin-") || lower === ".git" || lower === ".env" || lower.startsWith(".env.");
+  return lower.startsWith(".inoai-connect") || lower.startsWith("inoai-connect") || lower.startsWith(".robin-") || lower === ".git" || lower === ".env" || lower.startsWith(".env.");
 }
 
 function hasProtectedSegment(real: string, base: string): boolean {

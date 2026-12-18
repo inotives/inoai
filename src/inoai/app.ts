@@ -29,7 +29,7 @@ import { checkOpenAICompatibleModel, createOpenAICompatibleClient } from "./conn
 import type { OpenAICompatibleClientOptions } from "./connectors/agent-runtime/openai-compatible-client.js";
 import { OpenAICompatibleRuntime } from "./connectors/agent-runtime/openai-compatible-runtime.js";
 import { LocalToolApprovalRelay } from "./transport/local-tool-approval-relay.js";
-import { acquireRuntimeHomeLock, bootstrapRuntimeHome, inspectRuntimeHomeLock, resolveRuntimeHome } from "./agent-instance/runtime-home.js";
+import { acquireRuntimeHomeLock, bootstrapRuntimeHome, implicitHomeName, inspectRuntimeHomeLock, resolveRuntimeHome } from "./agent-instance/runtime-home.js";
 import { normalizeDirectoryArgs } from "./agent-instance/direct-directory.js";
 import { runSetup } from "./agent-instance/setup.js";
 import { createChatTransport } from "./connectors/discord/discord.js";
@@ -611,7 +611,7 @@ export async function manageAllowlistWithStore(
 export function parseConnectDirectory(args: string[]): string | undefined {
   if (args.length === 0) return undefined;
   if (args.length === 2 && args[0] === "--connect-dir") return args[1];
-  throw new Error("Usage: inoai [--connect-dir .inoai-connect*]");
+  throw new Error("Usage: inoai [--connect-dir inoai-connect*]");
 }
 
 function parseMemoryCommand(args: string[]): { operation: "add" | "list" | "delete"; argument: string | undefined; connectDirectory: string | undefined; kind: MemoryKind } {
@@ -624,7 +624,7 @@ function parseMemoryCommand(args: string[]): { operation: "add" | "list" | "dele
   // A lone --core has no text; it must not become a Memory whose text is "--core".
   if ((operation === "add" || operation === "delete") && values.length === 1 && !(operation === "add" && values[0] === "--core")) return { operation, argument: values[0], connectDirectory, kind: "topic" };
   if (operation === "list" && values.length === 0) return { operation, argument: undefined, connectDirectory, kind: "topic" };
-  throw new Error("Usage: inoai memory <add [--core] <text>|list|delete <id>> [--connect-dir .inoai-connect*]");
+  throw new Error("Usage: inoai memory <add [--core] <text>|list|delete <id>> [--connect-dir inoai-connect*]");
 }
 
 function parseRoleCommand(args: string[]): { operation: RoleOperation; roleId: string | undefined; connectDirectory: string | undefined } {
@@ -633,7 +633,7 @@ function parseRoleCommand(args: string[]): { operation: RoleOperation; roleId: s
   const [operation, ...values] = command;
   if ((operation === "list" || operation === "show" || operation === "unequip") && values.length === 0) return { operation, roleId: undefined, connectDirectory };
   if (operation === "equip" && values.length === 1 && !values[0]!.startsWith("--")) return { operation, roleId: values[0], connectDirectory };
-  throw new Error("Usage: inoai role <list|show|equip <id>|unequip> [--connect-dir .inoai-connect*]");
+  throw new Error("Usage: inoai role <list|show|equip <id>|unequip> [--connect-dir inoai-connect*]");
 }
 
 function parseConnectionsCommand(args: string[]): { operation: "validate" | "list"; connectDirectory: string | undefined } {
@@ -641,12 +641,12 @@ function parseConnectionsCommand(args: string[]): { operation: "validate" | "lis
   const command = connectDirectory === undefined ? args : args.slice(0, -2);
   const [operation, ...values] = command;
   if ((operation === "validate" || operation === "list") && values.length === 0) return { operation, connectDirectory };
-  throw new Error("Usage: inoai connections <validate|list> [--connect-dir .inoai-connect*]");
+  throw new Error("Usage: inoai connections <validate|list> [--connect-dir inoai-connect*]");
 }
 
 function parseAllowlistCommand(args: string[]): { operation: AllowlistOperation; userId: string; displayName?: string; connectDirectory?: string } {
   const operation = args[0] === "allowlist:add" ? "add" : args[0] === "allowlist:disable" ? "disable" : undefined;
-  const usage = "Usage: inoai allowlist:<add|disable> --user-id <id> [--display-name <name>] [--connect-dir .inoai-connect*]";
+  const usage = "Usage: inoai allowlist:<add|disable> --user-id <id> [--display-name <name>] [--connect-dir inoai-connect*]";
   if (!operation) throw new Error(usage);
   const values = args.slice(1);
   let userId: string | undefined;
@@ -671,18 +671,18 @@ function parseAllowlistCommand(args: string[]): { operation: AllowlistOperation;
 export type SkillOperation = "add" | "install" | "update" | "enable" | "disable" | "list" | "remove";
 export type SkillCommand = { operation: SkillOperation; connectDirectory?: string; agent?: string; source?: string; packageDirectory?: string; skillId?: string; approvedBy?: string; yes?: boolean };
 
-export function resolveSkillConnectDirectory(agent?: string, connectDirectory?: string): string | undefined {
+export function resolveSkillConnectDirectory(agent?: string, connectDirectory?: string, launchDirectory = process.cwd()): string | undefined {
   if (agent !== undefined && connectDirectory !== undefined) throw new Error("Use only one of --agent or --connect-dir");
   if (agent !== undefined) {
     if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(agent)) throw new Error("--agent must be a safe Agent Instance name");
-    return `.inoai-connect-${agent}`;
+    return implicitHomeName(launchDirectory, `inoai-connect-${agent}`);
   }
   return connectDirectory;
 }
 
 export function parseSkillsCommand(args: string[]): SkillCommand {
   const operation = args[0] as SkillOperation | undefined;
-  const usage = "Usage: inoai skills <add <source> --skill <id>|list|enable <id>|disable <id>|update <id>|remove <id> --yes> [--agent <name>|--connect-dir .inoai-connect*]";
+  const usage = "Usage: inoai skills <add <source> --skill <id>|list|enable <id>|disable <id>|update <id>|remove <id> --yes> [--agent <name>|--connect-dir inoai-connect*]";
   if (!operation || !["add", "install", "update", "enable", "disable", "list", "remove"].includes(operation)) throw new Error(usage);
   const result: SkillCommand = { operation };
   const values = args.slice(1);

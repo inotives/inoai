@@ -19,7 +19,7 @@ The release is deployed as a self-contained folder. The core executable is launc
 ```text
 <deployment-folder>/
 ├── inoai                          # portable core executable
-├── .inoai-connect/                # general Codex agent (default runtime home)
+├── inoai-connect/                 # general Codex agent (default runtime home)
 │   ├── .env                       # Discord and runtime configuration; never committed
 │   ├── agent.md                   # inoai personality for this deployment
 │   ├── inoai.sqlite               # archive, sessions, Memory, approvals, Tasks
@@ -27,18 +27,18 @@ The release is deployed as a self-contained folder. The core executable is launc
 │   ├── backups/
 │   └── results/                   # Task files by Task ID and Run ID
 ├── .robin-xai-test/               # Robin-XAI test instance (with its own results/)
-├── .inoai-connect-claude/         # Claude CLI adapter (Phase 5a)
-├── .inoai-connect-opencode/       # OpenCode CLI adapter (Phase 5b)
+├── inoai-connect-claude/          # Claude CLI adapter (Phase 5a)
+├── inoai-connect-opencode/        # OpenCode CLI adapter (Phase 5b)
 └── ...project files the agent CLI may inspect or work on...
 ```
 
-On first run, the core creates `.inoai-connect/`, copies its `agent.md` and `.env` templates, and creates the SQLite database. It never overwrites an existing runtime home. The blank `.env` stops normal startup with a list of required values until the owner configures it.
+On first run, the core creates `inoai-connect/` (or uses an existing `.inoai-connect/`), copies its `agent.md` and `.env` templates, and creates the SQLite database. It never overwrites an existing runtime home. The blank `.env` stops normal startup with a list of required values until the owner configures it.
 
-Application files are not stored in `.inoai-connect/`; they remain replaceable during upgrades while state and backups remain intact.
+Application files are not stored in a runtime home; they remain replaceable during upgrades while state and backups remain intact.
 
 V1 packages this layout for macOS only. The source remains portable TypeScript, but Windows and Linux release artifacts are deferred until the macOS deployment flow is proven.
 
-`inoai start` uses `.inoai-connect/` by default. `inoai start --connect-dir .inoai-connect-planner` selects a named Agent Instance in the same deployment folder, permitting a distinct Discord configuration, `AGENT_PROVIDER`, role-specific `agent.md`, and archive. Examples include `.inoai-connect-claude`, `.inoai-connect-planner`, and `.inoai-connect-designer`. Each runtime home is one independent bot instance: its agent sessions and Memory do not cross into another runtime home. Each home owns its own lock file: a second core for the same home refuses to start, while different homes may run independently. `inoai ui` accepts the same option.
+`inoai start` uses `inoai-connect/` by default, or an existing `.inoai-connect/`. `inoai start --connect-dir inoai-connect-planner` selects a named Agent Instance in the same deployment folder, permitting a distinct Discord configuration, `AGENT_PROVIDER`, role-specific `agent.md`, and archive. Examples include `inoai-connect-claude`, `inoai-connect-planner`, and `inoai-connect-designer`. Visible names are recommended so Finder shows them; older `.inoai-connect*` and `.robin-*` homes keep working. Each runtime home is one independent bot instance: its agent sessions and Memory do not cross into another runtime home. Each home owns its own lock file: a second core for the same home refuses to start, while different homes may run independently. `inoai ui` accepts the same option.
 
 `agent.md` is supplied explicitly to the Agent Runtime. A project-level `AGENTS.md`, if present in the deployment folder, remains Codex's normal project instruction and does not replace inoai's personality.
 
@@ -76,7 +76,7 @@ inoai/
 ├── package-lock.json
 ├── tsconfig.json
 ├── .env.sample                       # runtime-home .env template for manual setup
-├── .gitignore                        # dist/, node_modules/, .inoai-connect*/, and more
+├── .gitignore                        # dist/, node_modules/, inoai-connect*/, .inoai-connect*/, and more
 ├── docker-compose.yml                # advanced PostgreSQL tooling only
 ├── migrations/                       # advanced PostgreSQL SQL migrations
 ├── scripts/
@@ -131,15 +131,15 @@ inoai/
 - `src/inoai/connectors/persistence/sqlite/` owns the SQLite schema and persisted state for the core; `src/inoai/conversation/conversation-worker.ts` owns per-Session FIFO execution.
 - `src/inoai/agent-runtime/ports.ts` and `src/inoai/transport/ports.ts` are the provider seams. Concrete adapters live under `src/inoai/connectors/`.
 - `src/inoai/` never imports `src/ui/`. `npm run architecture:check` enforces this and allows only `index.ts` directly under `src/`.
-- The UI is a separate application: `inoai ui` serves it on `127.0.0.1` by default, or on one private LAN IPv4 address selected with `--host`. It opens the SQLite file of the selected `.inoai-connect*` home through short-lived connections. It reads that data, Task `result.md` files, the role files in `roles/`, and `connections.json` (names, types, allow lists, and status only; ADR 0032), and writes only Tasks and the equipped role (ADR 0026, ADR 0031). It never reads `.env` and never sends Discord credentials or raw runtime tool output to the page. Every request needs the bound address and port in `Host`; the loopback default also accepts `localhost:<port>`. Any other Host gets 403. `/` accepts GET and HEAD, `/api/ui-data` accepts GET, other methods get 405, and unknown paths get 404. `--connect-dir` selects the Agent Instance. LAN mode has no password; any device that can reach the selected address can read data, change Tasks, and switch the role.
+- The UI is a separate application: `inoai ui` serves it on `127.0.0.1` by default, or on one private LAN IPv4 address selected with `--host`. It opens the SQLite file of the selected runtime home through short-lived connections. It reads that data, Task `result.md` files, the role files in `roles/`, and `connections.json` (names, types, allow lists, and status only; ADR 0032), and writes only Tasks and the equipped role (ADR 0026, ADR 0031). It never reads `.env` and never sends Discord credentials or raw runtime tool output to the page. Every request needs the bound address and port in `Host`; the loopback default also accepts `localhost:<port>`. Any other Host gets 403. `/` accepts GET and HEAD, `/api/ui-data` accepts GET, other methods get 405, and unknown paths get 404. `--connect-dir` selects the Agent Instance. LAN mode has no password; any device that can reach the selected address can read data, change Tasks, and switch the role.
 
 ## Keep out of v1
 
 - A dashboard server inside the running core process. `inoai ui` runs as its own process.
 - A network database, remote UI, or remote database access.
 - A plugin registry, generic job queue, or migration framework.
-- A `dist/` directory or any deployment `.inoai-connect/` directory in source control.
+- A `dist/` directory or any deployment runtime home (`inoai-connect*/` or `.inoai-connect*/`) in source control.
 
 ## Development runtime home
 
-For normal local development, launch the core from the repository root and use its ignored `./.inoai-connect/` directory. It is the persistent development Discord identity, archive, and Memory database. Tests must create isolated runtime homes in the operating system temporary directory and delete them after each test; they must never read or modify the repository-root development runtime home.
+For normal local development, launch the core from the repository root and use its ignored `./inoai-connect/` directory (or an existing `./.inoai-connect/`). It is the persistent development Discord identity, archive, and Memory database. Tests must create isolated runtime homes in the operating system temporary directory and delete them after each test; they must never read or modify the repository-root development runtime home.
