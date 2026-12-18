@@ -19,6 +19,7 @@ see [README.md](README.md). For the architecture and folder layout, see
   - [Anthropic API](#anthropic-api)
   - [OpenAI-compatible API](#openai-compatible-api)
 - [Common Commands](#common-commands)
+  - [Commands while the agent runs](#commands-while-the-agent-runs)
 - [Roles](#roles)
   - [Role files](#role-files)
   - [Role catalog](#role-catalog)
@@ -609,6 +610,15 @@ FROM users
 WHERE transport = 'discord'
 ORDER BY id;
 ```
+
+### Commands while the agent runs
+
+- While the Agent Instance is running, the local CLI supports `allowlist:add`, `allowlist:disable`, `memory add`, `memory delete`, read-only `memory list`, `role equip`, `role unequip`, and read-only `role list` and `role show` (ADR 0031) through short-lived maintenance connections. Use `--connect-dir` to select the runtime home. They are safe to run without stopping the agent.
+- The Runtime Home Lock remains held by the runtime. Do not stop or restart it, remove or alter its lock, or edit its SQLite files directly to run these commands.
+- SQLite allows one writer at a time. A maintenance write can wait up to the 5-second busy timeout; if it returns the retryable busy error, retry the command. The CLI does not queue the operation indefinitely.
+- Allowlist changes affect later authorization checks. Memory and role changes affect later prompt composition only; they do not change an already-composed or in-flight Turn. `memory list`, `role list`, and `role show` are read-only. A role write on a database without `role_equips` fails with `Start the Agent Instance once to upgrade its database.`
+- `connections validate` and `connections list` (ADR 0032) read only `connections.json` and `.env` and never open SQLite, so they are safe while the Agent Instance runs and need no maintenance connection.
+- This support does not extend to other database-writing commands or IPC. The SPA UI writes only Tasks (ADR 0026) and the Equipped Role (ADR 0031); all other UI data remains read-only. Stopped and fresh homes retain their normal startup behavior.
 
 ## Roles
 
@@ -1319,7 +1329,7 @@ npm run typecheck
 npm run build
 ```
 
-For each phase, follow the workflow in [AGENTS.md](AGENTS.md): start a feature branch, approve the plan, split it into Trinary tasks, and use an independent worker and reviewer before integrated acceptance.
+For each phase, follow the feature workflow in [AGENTS.md](AGENTS.md): start a feature branch and use the repository's trinary skill (`trinary-agents`, `trinary-rapid`, or `trinary-tweak` in `.agents/skills/`) for the plan, review, and acceptance.
 
 For the source layout and module boundaries, see
 [docs/repository-structure.md](docs/repository-structure.md).

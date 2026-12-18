@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "skills": {
+    "trinary-agents": {
+      "source": "inotives/trinary-agents",
+      "sourceType": "github",
+      "skillPath": "skills/trinary-agents/SKILL.md",
+      "computedHash": "1f5849c738eeadba6e7f4f9b3163460a5b63a55662b5d0434c9c39474dbbeb1f"
+    },
+    "trinary-rapid": {
+      "source": "inotives/trinary-agents",
+      "sourceType": "github",
+      "skillPath": "skills/trinary-rapid/SKILL.md",
+      "computedHash": "e6889e813ac61bde46ab2346afffc0ba7942706f604904163d24c412c0920f6e"
+    },
+    "trinary-tweak": {
+      "source": "inotives/trinary-agents",
+      "sourceType": "github",
+      "skillPath": "skills/trinary-tweak/SKILL.md",
+      "computedHash": "0a72651623c8ed3c030ca7d63bd9ecfcbdd6bddc09b0fe63b0e88d79d65890ec"
+    }
+  }
+}
