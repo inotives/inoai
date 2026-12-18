@@ -1,10 +1,10 @@
 import { dirname } from "node:path";
-import { lstat } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { manageLaunchAgent, parseLaunchAgentCommand } from "./heartbeat/launchagent.js";
 import { runHeartbeat } from "./heartbeat/foreground.js";
 
 import type { AgentHistoryStore, AgentRuntime } from "./agent-runtime/ports.js";
-import { ApprovalRelay, legacyApprovalNotice, claudePermissionDenialNotifier, openCodePermissionDenialNotifier } from "./transport/approval-relay.js";
+import { ApprovalRelay, legacyApprovalNotice, antigravityPermissionDenialNotifier, claudePermissionDenialNotifier, openCodePermissionDenialNotifier } from "./transport/approval-relay.js";
 import { ClaudeRuntime, removeLeftoverMcpConfigDirs } from "./connectors/agent-runtime/claude-runtime.js";
 import { CodexAppServer } from "./connectors/agent-runtime/codex-app-server.js";
 import { CodexRuntime } from "./connectors/agent-runtime/codex-runtime.js";
@@ -22,6 +22,7 @@ import { MemoryReviewScheduler } from "./memory/memory-review-scheduler.js";
 import type { MemoryReviewRequest, SchedulerClock } from "./memory/memory-review-scheduler.js";
 import { secretLike } from "./conversation/prompt-context.js";
 import { OpenCodeRuntime } from "./connectors/agent-runtime/opencode-runtime.js";
+import { AntigravityRuntime } from "./connectors/agent-runtime/antigravity-runtime.js";
 import { checkAnthropicApiModel, createAnthropicApiClient } from "./connectors/agent-runtime/anthropic-api-client.js";
 import type { AnthropicApiClientOptions } from "./connectors/agent-runtime/anthropic-api-client.js";
 import { AnthropicApiRuntime } from "./connectors/agent-runtime/anthropic-api-runtime.js";
@@ -75,7 +76,7 @@ export * from "./skills/skill-execution.js";
 export * from "./conversation/runtime-turn.js";
 export * from "./connectors/discord/discord.js";
 
-// Owner decision D2: only Claude, anthropic-api, and openai-compatible homes review in V1 (ADR 0030, ADR 0033). The wired Codex runtime never enables
+// Owner decision D2: only Claude, anthropic-api, openai-compatible, and antigravity homes review (ADR 0030, ADR 0033, ADR 0034). The wired Codex runtime never enables
 // its review method, so the Memory Review engine skips Codex homes like OpenCode ones.
 export function createCodexRuntime(server: CodexAppServer): CodexRuntime {
   return new CodexRuntime(server);
@@ -989,9 +990,19 @@ export async function run(args: string[], suppliedTransport?: ChatTransport, sup
           probeConcurrency = async () => true;
           break;
         }
-        case "antigravity":
-          // Wired in IP-0012 T-0004; until then an antigravity home refuses to start.
-          throw new Error("The antigravity provider is not available yet");
+        case "antigravity": {
+          // agy refuses tools headlessly itself; the notifier only reports denials. Every run denies the home's .env by
+          // its path as given and its real path (IP-0012 D6). No concurrency probe, so the home keeps global FIFO.
+          const envFile = instance.runtimeHome.envFile;
+          const { antigravityMode, antigravityModel, antigravityEffort } = instance.configuration;
+          runtime = await AntigravityRuntime.connect({
+            protectedFiles: [envFile, await realpath(envFile).catch(() => envFile)],
+            ...(antigravityMode ? { mode: antigravityMode } : {}),
+            ...(antigravityModel ? { model: antigravityModel } : {}),
+            ...(antigravityEffort ? { effort: antigravityEffort } : {}),
+            onPermissionDenied: antigravityPermissionDenialNotifier(instance.store!, transport), signal: startupAbort.signal });
+          break;
+        }
       }
     }
   } catch (error) {

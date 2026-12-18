@@ -581,6 +581,35 @@ test("a claude home with a separate PROJECT_DIRECTORY and a codex home without o
   }
 });
 
+test("an antigravity home is refused when its working folder contains the runtime home, accepted with a separate one, and warns about connections.json", async () => {
+  const deployment = await temporaryDeployment();
+  const project = await mkdtemp(join(tmpdir(), "inoai-project-"));
+  const antigravityEnv = validEnv.replace("AGENT_PROVIDER=codex", "AGENT_PROVIDER=antigravity");
+  const issue = "PROJECT_DIRECTORY must be a folder that does not contain the runtime home on an antigravity home; set it in .env to your project folder";
+  const warnings: string[] = [];
+  const warn = console.warn;
+  try {
+    const home = await bootstrapRuntimeHome(deployment);
+    for (const projectLine of ["", `PROJECT_DIRECTORY=${deployment}`, `PROJECT_DIRECTORY=${home.directory}`]) {
+      await writeFile(home.envFile, `${antigravityEnv}\n${projectLine}\n`);
+      await assert.rejects(validate(deployment), (error: unknown) => error instanceof Error && error.message.includes(issue), projectLine);
+      await assert.rejects(start(deployment), (error: unknown) => error instanceof Error && error.message.includes(issue), projectLine);
+      await assert.rejects(stat(home.lockFile), "startup refuses before the Runtime Home Lock");
+    }
+    await writeFile(home.envFile, `${antigravityEnv}\nPROJECT_DIRECTORY=${project}\n`);
+    await validate(deployment);
+    await writeFile(home.connectionsFile, "{ not json");
+    console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
+    const instance = await start(deployment);
+    await instance.release();
+    assert.deepEqual(warnings, ["Warning: connections.json is ignored; connections are supported only on Claude homes in this version."]);
+  } finally {
+    console.warn = warn;
+    await rm(deployment, { recursive: true, force: true });
+    await rm(project, { recursive: true, force: true });
+  }
+});
+
 test("the executable validates the runtime-home agent profile offline", async () => {
   const deployment = await temporaryDeployment();
   const executable = fileURLToPath(new URL("../../../index.js", import.meta.url));

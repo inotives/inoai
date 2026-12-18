@@ -31,10 +31,12 @@ export async function createAgent(ask: Ask, available = providerAvailable): Prom
   const project = await realpath(resolve(projectInput));
   if (/[\r\n]/.test(project)) throw new Error("Agent working folder must not contain a newline");
   if (!(await stat(project)).isDirectory()) throw new Error("Agent working folder must be a directory");
-  const provider = (await ask("Coding agent (codex, claude, opencode, anthropic-api, openai-compatible): ")).trim();
-  if (!["codex", "claude", "opencode", "anthropic-api", "openai-compatible"].includes(provider)) {
-    throw new Error("Choose codex, claude, opencode, anthropic-api, or openai-compatible");
+  const provider = (await ask("Coding agent (codex, claude, opencode, anthropic-api, openai-compatible, antigravity): ")).trim();
+  if (!["codex", "claude", "opencode", "anthropic-api", "openai-compatible", "antigravity"].includes(provider)) {
+    throw new Error("Choose codex, claude, opencode, anthropic-api, openai-compatible, or antigravity");
   }
+  // The antigravity provider runs the Antigravity CLI, whose command is agy.
+  const executable = provider === "antigravity" ? "agy" : provider;
   // The API providers have no CLI to find; their keys are written only to the new home's .env and never printed.
   let apiKey: string | undefined;
   let openAiCompatible: Record<string, string> | undefined;
@@ -52,7 +54,7 @@ export async function createAgent(ask: Ask, available = providerAvailable): Prom
     if (!/^[1-9]\d*$/.test(maxTokens) || !Number.isSafeInteger(Number(maxTokens))) throw new Error("Max tokens must be a positive integer");
     openAiCompatible = { OPENAI_COMPATIBLE_BASE_URL: baseUrl, ...(key ? { OPENAI_COMPATIBLE_API_KEY: key } : {}),
       OPENAI_COMPATIBLE_MODEL: model, OPENAI_COMPATIBLE_MAX_TOKENS: maxTokens };
-  } else if (!(await available(provider))) throw new Error(`${provider} was not found on PATH. Install and sign in to ${provider}, then run setup again.`);
+  } else if (!(await available(executable))) throw new Error(`${executable} was not found on PATH. Install and sign in to ${executable}, then run setup again.`);
   const token = (await ask("Discord bot token (hidden): ", true)).trim();
   if (!/^[A-Za-z0-9._-]+$/.test(token)) throw new Error("Enter a valid Discord bot token without whitespace");
   const guild = (await ask("Discord server ID: ")).trim();

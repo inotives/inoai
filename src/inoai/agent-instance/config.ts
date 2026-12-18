@@ -267,15 +267,16 @@ export function parseEnvText(text: string): Record<string, string> {
 }
 
 export const claudeWorkingFolderIssue = "PROJECT_DIRECTORY must be a folder that does not contain the runtime home on a claude home; set it in .env to your project folder";
+export const antigravityWorkingFolderIssue = "PROJECT_DIRECTORY must be a folder that does not contain the runtime home on an antigravity home; set it in .env to your project folder";
 
 /**
- * Refuses a claude home whose working folder is the runtime home or contains it, because the Claude CLI's read tools
- * could then read the home's `.env`. The working folder is PROJECT_DIRECTORY, or the runtime home's parent when it is
+ * Refuses a claude or antigravity home whose working folder is the runtime home or contains it, because the CLI's read
+ * tools could then read the home's `.env` (IP-0011 T-0005, IP-0012 D6). The working folder is PROJECT_DIRECTORY, or the runtime home's parent when it is
  * unset. Real paths are compared, so symlinks are followed. A PROJECT_DIRECTORY that does not exist is not checked here.
  * The message never includes a path or another value.
  */
 export async function assertClaudeWorkingFolder(configuration: Configuration, runtimeHomeDirectory: string): Promise<void> {
-  if (configuration.agentProvider !== "claude") return;
+  if (configuration.agentProvider !== "claude" && configuration.agentProvider !== "antigravity") return;
   let workingFolder: string;
   try {
     workingFolder = await realpath(configuration.projectDirectory ?? dirname(runtimeHomeDirectory));
@@ -284,7 +285,7 @@ export async function assertClaudeWorkingFolder(configuration: Configuration, ru
   }
   const fromWorkingFolder = relative(workingFolder, await realpath(runtimeHomeDirectory));
   const outside = fromWorkingFolder === ".." || fromWorkingFolder.startsWith(`..${sep}`) || isAbsolute(fromWorkingFolder);
-  if (!outside) throw new ConfigurationError([claudeWorkingFolderIssue]);
+  if (!outside) throw new ConfigurationError([configuration.agentProvider === "claude" ? claudeWorkingFolderIssue : antigravityWorkingFolderIssue]);
 }
 
 export async function loadConfiguration(envFile: string): Promise<Configuration> {

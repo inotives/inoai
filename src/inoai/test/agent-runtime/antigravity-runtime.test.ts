@@ -7,6 +7,11 @@ import test from "node:test";
 import { RuntimeFailure } from "../../agent-runtime/ports.js";
 import type { RuntimeEvent, TurnOptions } from "../../agent-runtime/ports.js";
 import { AntigravityRuntime } from "../../connectors/agent-runtime/antigravity-runtime.js";
+import { sqliteStore } from "../../../test/sqlite-store.js";
+import { antigravityPermissionDenialNotifier } from "../../transport/approval-relay.js";
+import { ConversationWorker } from "../../conversation/conversation-worker.js";
+import { archiveMessage, createSession, getSession, listMessages, openDatabase, upsertUser } from "../../connectors/persistence/sqlite/legacy-database.js";
+import { bootstrapRuntimeHome } from "../../agent-instance/runtime-home.js";
 import type { AntigravityRuntimeOptions } from "../../connectors/agent-runtime/antigravity-runtime.js";
 
 type Scenario = { lines?: unknown[]; exit?: number; hang?: boolean; onSigint?: unknown[]; stderr?: string };
@@ -316,4 +321,47 @@ test("a Memory Review fails closed on any tool step and maps other failures as r
     aborted.abort();
     await assert.rejects(runtime.review("x", { signal: aborted.signal }), (error: unknown) => error instanceof RuntimeFailure && error.kind === "cancelled");
   } finally { await fake.cleanup(); }
+});
+
+test("through the conversation worker, a first Turn rebinds SQLite and refused tools post the Antigravity notices", async () => {
+  const fake = await fakeCli([
+    { lines: [init, refusedTool, refusedTool, ...success("Plain answer").slice(1)] },
+    { lines: [init, refusedTool, result("SUCCESS", "")] },
+  ]);
+  const project = await mkdtemp(join(tmpdir(), "inoai-agy-worker-"));
+  const home = await bootstrapRuntimeHome(project);
+  const database = openDatabase(home);
+  try {
+    const owner = upsertUser(database, { transport: "discord", workspace_id: "guild", external_user_id: "owner", display_name: null, role: "owner", state: "active" })!;
+    const session = createSession(database, { user_id: owner.id, transport: "discord", workspace_id: "guild", parent_conversation_id: "channel", conversation_id: "thread", initiating_external_message_id: "first", agent_provider: "antigravity", agent_session_id: "pending:first", project_path: project });
+    const sends: unknown[][] = [];
+    const transport = { async sendMessage(...args: unknown[]) { sends.push(args); return `discord-${sends.length}`; }, async showWorking() {} };
+    const runtime = new AntigravityRuntime({ executable: fake.executable, protectedFiles: [home.envFile], idleTimeoutMs: 5_000,
+      onPermissionDenied: antigravityPermissionDenialNotifier(sqliteStore(database), transport as never) });
+    const worker = new ConversationWorker(sqliteStore(database), home, runtime, "antigravity", () => {}, transport);
+    for (const id of ["first", "second"]) {
+      archiveMessage(database, { session_id: session.id, transport: "discord", workspace_id: "guild", external_message_id: id, external_author_id: "owner", user_id: owner.id, direction: "user", body: id, reply_to_external_message_id: null, in_reply_to_message_id: null });
+    }
+    worker.wake();
+    for (let i = 0; i < 500 && sends.length < 4; i++) { await worker.idle(); await new Promise((resolve) => setTimeout(resolve, 5)); }
+    await worker.idle();
+    assert.equal(getSession(database, session.id)!.agent_session_id, conversation);
+    const calls = (await fake.calls()).filter((call) => call.argv.includes("--input-format"));
+    assert.equal(calls[1].argv[calls[1].argv.indexOf("--conversation") + 1], conversation);
+    assert.deepEqual(settingsArg(calls[0]), { agentMode: "", permissions: { deny: [`read_file(${home.envFile})`, `write_file(${home.envFile})`] } });
+    const bodies = sends.map((args) => args[1]);
+    assert.ok(bodies.includes("Plain answer"));
+    assert.ok(bodies.includes("Antigravity skipped some tool calls that need approval and answered without them."));
+    assert.ok(bodies.some((body) => typeof body === "string" && body.startsWith("Antigravity permission request declined")));
+    const events = database.prepare("SELECT detail, created_by FROM events WHERE event_type = 'approval_unsupported' ORDER BY id").all();
+    assert.deepEqual(events.map((row) => ({ ...row })), [
+      { detail: "declined: no safe action preview; turn=completed; denials=2", created_by: "runtime:antigravity" },
+      { detail: "declined: no safe action preview; turn=failed; denials=1", created_by: "runtime:antigravity" },
+    ]);
+    assert.ok(listMessages(database, session.id).some((row) => row.direction === "agent" && row.body === "Plain answer"));
+  } finally {
+    database.close();
+    await rm(project, { recursive: true, force: true });
+    await fake.cleanup();
+  }
 });
