@@ -35,7 +35,7 @@ export type UiConnectionStatus = "connected" | "failed" | "needs_auth" | "unknow
 export type UiConnection = { name: string; type: "stdio" | "http"; allow: ConnectionAllow; status: UiConnectionStatus };
 /**
  * `state` is `absent` (no connections.json), `valid`, `invalid` (no list and no error text), or `ignored`
- * (a file on a non-Claude home, which is never parsed).
+ * (a file on a home whose provider ignores connections, which is never parsed).
  */
 export type UiConnections = { state: "absent" | "valid" | "invalid" | "ignored"; list: UiConnection[] };
 type UiMemory = { id: number; origin: string; state: string; body: string; review: { id: number; state: string; recap: string | null } | null; createdAt: string; updatedAt: string };

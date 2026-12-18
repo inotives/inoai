@@ -4,7 +4,7 @@ status: accepted
 
 # External app connections are per-home MCP servers for Claude
 
-The owner wanted the agent to use external apps during chat Turns and Task Runs (IP-0009). inoai now supports connections. A connection is an MCP server that a runtime home lists in its own `connections.json`. For each Claude chat Turn and Task Run, inoai fills in the server's secrets from `.env`, writes a short-lived private Claude MCP config file, and passes it with `--mcp-config`. The servers are added on top of the owner's own Claude MCP config. Each connection has a tool allow list. Connections work only on Claude CLI homes in this version.
+The owner wanted the agent to use external apps during chat Turns and Task Runs (IP-0009). inoai now supports connections. A connection is an MCP server that a runtime home lists in its own `connections.json`. For each Claude chat Turn and Task Run, inoai fills in the server's secrets from `.env`, writes a short-lived private Claude MCP config file, and passes it with `--mcp-config`. The servers are added on top of the owner's own Claude MCP config. Each connection has a tool allow list. Connections work only on Claude CLI homes in this version ([ADR 0035](0035-connections-on-api-and-antigravity.md) later adds `anthropic-api` homes).
 
 This was chosen over these alternatives:
 
@@ -122,7 +122,7 @@ A chat reply gets the lines after the answer, separated by a blank line. A compl
   - `<name> (not used yet)`: a name with no `connection_status` event.
   - `<name> (status unknown)`: the store cannot read statuses (the PostgreSQL store).
   - `Connections: invalid (run inoai connections validate)`.
-  - `Connections: ignored (Claude only)`: a non-Claude home with a file.
+  - `Connections: ignored (Claude only)`: a non-Claude home with a file. (Since ADR 0035: `Connections: ignored (Claude and Anthropic API only)`, for a home whose provider ignores connections.)
   - At most 20 names are shown, followed by `and <n> more`.
 - **The CLI.** `inoai connections validate` and `inoai connections list` read only `connections.json` and `.env`. They never open SQLite, so they are safe while the agent runs and need no live-maintenance change (ADR 0025). `list` prints only name, type, and allow list.
 
@@ -133,7 +133,7 @@ The UI now reads `connections.json`. It still writes only Tasks and the equipped
 - `/api/ui-data` gains `connections`: `{ "state": "absent" | "valid" | "invalid" | "ignored", "list": [{ "name", "type", "allow", "status" }] }`. `status` is the newest `connection_status` value, or `null` when the connection has not been used yet.
 - The read model copies only name, type, allow, and status. `command`, `args`, `url`, `headers`, and `env` never enter UI data. The UI never reads `.env` and never fills in references.
 - `invalid` carries no list and no error text. The UI uses the schema-only loader, so `invalid` covers schema errors only, the same as the status line. A missing `.env` reference, a refused key, or a literal secret shows as `valid` in the UI. `inoai connections validate` is the full check.
-- The UI cannot read `.env`, so it takes the provider from the newest Session, the same source as the profile view. A home with no Session is read like a Claude home. A non-Claude provider with a file gives `ignored`.
+- The UI cannot read `.env`, so it takes the provider from the newest Session, the same source as the profile view. A home with no Session is read like a Claude home. A non-Claude provider with a file gives `ignored`. (Since ADR 0035, `anthropic-api` homes are read with their own rules instead.)
 - The agent profile view has a read-only, collapsible Connections block below the Role block. It shows each connection's name, type, allowed tools, and last status. It has no write controls.
 
 ## Limits

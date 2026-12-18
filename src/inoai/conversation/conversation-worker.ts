@@ -318,7 +318,7 @@ export class ConversationWorker {
     } finally {
       if (indicator) clearInterval(indicator);
       this.activeAgentSessionIds.delete(message.id);
-      if (startedConnections) await recordConnectionStatuses(this.database, message.session_id, message.id, startedConnections, connectionReport, "conversation-worker");
+      if (startedConnections) await recordConnectionStatuses(this.database, message.session_id, message.id, startedConnections, connectionReport, "conversation-worker", this.agentProvider);
     }
   }
 

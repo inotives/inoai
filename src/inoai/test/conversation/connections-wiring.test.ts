@@ -346,6 +346,8 @@ test("connections_changed fails a chat Turn and a Task Run with the reset notice
     assert.equal(chat.user.failure_detail, "Runtime connections_changed; replay_safe=false");
     assert.deepEqual(chat.replies, [notice]);
     assert.deepEqual(events(f, chat.sessionId, "turn_failed").map((row) => row.detail), ["reason=connections_changed; attempts=1"]);
+    // Without a runtime report, a non-Claude home records no status: the file's names are not the thread's (D6).
+    assert.deepEqual(events(f, chat.sessionId, "connection_status"), []);
 
     const task = await runTask(f, "anthropic-api", fakeRuntime([], { fail: new RuntimeFailure("connections_changed") }));
     assert.equal(task.run.state, "failed");
@@ -353,6 +355,7 @@ test("connections_changed fails a chat Turn and a Task Run with the reset notice
     assert.deepEqual(task.sent, [notice]);
     assert.ok(task.result.includes(notice));
     assert.deepEqual(events(f, task.sessionId, "turn_failed"), [{ detail: "reason=connections_changed", created_by: "task-runtime" }]);
+    assert.deepEqual(events(f, task.sessionId, "connection_status"), []);
     const store = createSqliteOperationalStore(f.database);
     assert.equal((await store.getTask(task.run.task_id))?.state, "active");
   } finally { await f.release(); }

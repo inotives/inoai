@@ -25,13 +25,16 @@ export async function prepareTurnConnections(home: { connectionsFile: string; en
 }
 
 /**
- * Records one `connection_status` event per connection. Without a runtime report (the Turn ended before `init`),
- * each connection is recorded as `unknown`. Best effort: a failed write never changes the Turn outcome.
+ * Records one `connection_status` event per connection. Without a runtime report (the Turn ended before `init`), each
+ * connection of a Claude home is recorded as `unknown`. Other providers report only the connections the thread uses
+ * (ADR 0035 D6), so without a report they record nothing. Best effort: a failed write never changes the Turn outcome.
  */
 export async function recordConnectionStatuses(
   store: { createEvent(input: { session_id: number; message_id: number | null; event_type: string; detail: string }, actor: string): Promise<unknown> },
   sessionId: number, messageId: number | null, prepared: PreparedConnections, reported: ConnectionStatusReport | undefined, actor: string,
+  provider = "claude",
 ): Promise<void> {
+  if (!reported && provider !== "claude") return;
   const statuses = reported ?? prepared.names.map((name) => ({ name, status: "unknown" as const }));
   for (const { name, status } of statuses) {
     try {

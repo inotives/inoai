@@ -172,7 +172,7 @@ export class TaskRunExecutor {
         }
       } finally {
         await recordUsage(this.store, session.id, null, usage);
-        if (connections) await recordConnectionStatuses(this.store, session.id, null, connections, connectionReport, "task-runtime");
+        if (connections) await recordConnectionStatuses(this.store, session.id, null, connections, connectionReport, "task-runtime", this.agentProvider);
       }
       if (active.cancelled) return;
       if (answer === undefined) throw new TaskRunError("Task Run returned no answer");

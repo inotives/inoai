@@ -52,13 +52,13 @@ A list becomes `default_config: {enabled: false}` plus `configs: {<tool>: {enabl
 
 ### Status (D6)
 
-The API does not report whether a server connected. A connection is `connected` when the Turn's replies hold its `mcp_tool_listing` block or an `mcp_tool_result` with `is_error: false`, and `unknown` otherwise. Statuses are recorded for the thread's frozen names only; a connection in the file but not frozen stays `not used yet`. Later Turns replay the recorded tool list, so a connection that the model does not call in a Turn is `unknown` for that Turn.
+The API does not report whether a server connected. A connection is `connected` when the Turn's replies hold its `mcp_tool_listing` block or an `mcp_tool_result` with `is_error: false`, and `unknown` otherwise. Statuses are recorded for the thread's frozen names only; a connection in the file but not frozen stays `not used yet`. A Turn that fails before the runtime reports (for example `connections_changed`, `session_missing`, or `history_unreadable`) records no status, unlike a Claude home, where every connection is then recorded as `unknown`. Later Turns replay the recorded tool list, so a connection that the model does not call in a Turn is `unknown` for that Turn.
 
 On non-Claude homes an `unknown` status adds no reply note and no `## Connections` line, because it would appear on almost every Turn. `failed` and `needs_auth` still add their notes. Claude homes are unchanged.
 
 ### Failures (D8)
 
-The API does not document how it reports an unreachable server or a rejected token. Such an error keeps ADR 0030's mapping: a 400 before the first stream event is the generic `uncertain` failure, and the notice never carries API text. The opt-in live test can show a distinct error shape later.
+The API does not document how it reports an unreachable server or a rejected token. Such an error keeps ADR 0030's mapping: a 400 before the first stream event is the generic `uncertain` failure, and the notice never carries API text. As for any `uncertain` failure, the worker then drops to global FIFO until restart, so a broken connection can end per-Session concurrency on that home. Whether the API accepts a toolset with no enabled tools (an empty `allow`) is also unchecked. The opt-in live test, run with a bad token or URL and with an empty `allow`, can show the real behavior later.
 
 ### Data flow
 

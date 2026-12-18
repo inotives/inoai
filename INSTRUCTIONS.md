@@ -768,7 +768,7 @@ Record, for each provider: the agent version, the replies from steps 3 and 5 (an
 
 ## Connections
 
-A Connection is an MCP server that one runtime home adds for its agent ([ADR 0032](docs/adr/0032-external-app-connections.md)). The agent can then call the server's allowed tools in chat Turns and Task Runs. Connections work only on Claude homes in this version. They are added on top of your own Claude MCP servers; inoai never changes your global Claude configuration.
+A Connection is an MCP server that one runtime home adds for its agent ([ADR 0032](docs/adr/0032-external-app-connections.md)). The agent can then call the server's allowed tools in chat Turns and Task Runs. Connections work on Claude homes and on `anthropic-api` homes ([Connections on Anthropic API homes](#connections-on-anthropic-api-homes)); other providers ignore the file. On Claude homes they are added on top of your own Claude MCP servers; inoai never changes your global Claude configuration.
 
 To connect a REST API, put an MCP server in front of it. OAuth sign-in for remote servers is not supported; use a header or env secret.
 
@@ -876,7 +876,8 @@ An `anthropic-api` home uses Anthropic's server-side MCP connector ([ADR 0035](d
 - **Allowed tools.** Only the tools in `allow` are offered to the model; `"all"` offers every tool of the server, and an empty list offers none.
 - **Per thread, not per Turn.** A thread's connections and their allowed tools are fixed on its first Turn, because changing a thread's tools can make later Turns fail on current models. A connection you add, or an `allow` change, applies to new threads, or to an existing thread after `/inoai reset`. A rotated token or a changed URL applies from the next Turn. Threads started before connections existed get them only after `/inoai reset`.
 - **A connection removed from the file** fails the thread's next Turn with `This thread's connections changed in connections.json. Use /inoai reset to start a new session with the current connections.` A Task Run fails with the same notice and keeps its schedule.
-- **Status.** The API does not report whether a server connected. A connection shows `connected` when the agent used it in that Turn, and `unknown` otherwise. `unknown` adds no reply note on these homes.
+- **Status.** The API does not report whether a server connected. A connection shows `connected` when the agent used it in that Turn, and `unknown` otherwise. `unknown` adds no reply note on these homes. A Turn that fails before it reaches the API records no status.
+- **A server that cannot be reached or rejects its token** is expected to fail the Turn with the generic "turn ended without a confirmed answer" notice, because the API does not document that error. After such a failure the home handles one thread at a time until restart, as for any uncertain Turn.
 - **Data.** The token goes to Anthropic in every request, and tool calls and results pass through Anthropic. The MCP connector is not eligible for zero data retention. Tool results are saved in the thread's history in SQLite, like web results.
 - **Live check.** After `npm run build`, run `INOAI_LIVE_ANTHROPIC_MCP=1 node --test dist/inoai/test/agent-runtime/anthropic-api-mcp-live.test.js` with `ANTHROPIC_API_KEY`, `INOAI_LIVE_MCP_URL` (a public https MCP server), `INOAI_LIVE_MCP_TOOL` (a tool that takes no required input), `INOAI_LIVE_MCP_UNLISTED_TOOL`, and optional `INOAI_LIVE_MCP_TOKEN` in your shell. It spends API credit and writes nothing to disk.
 
@@ -910,7 +911,7 @@ The UI shows only names, types, allowed tools, and status. It never shows comman
 ### Connection failures
 
 - **Invalid file at startup.** A Claude or `anthropic-api` home refuses to start and prints `Invalid connections file <home>/connections.json: <reason>`.
-- **Invalid file while running.** The Turn or Task Run fails before Claude starts. inoai posts `The connections file connections.json is invalid: <reason>. Fix it, then send a fresh request.` and records a `turn_failed` Event with `reason=connections_invalid`. The message is not replayed; send it again after you fix the file. A failed Task Run writes the notice to its `result.md`, and a recurring Task tries again at its next run.
+- **Invalid file while running.** The Turn or Task Run fails before the runtime starts. inoai posts `The connections file connections.json is invalid: <reason>. Fix it, then send a fresh request.` and records a `turn_failed` Event with `reason=connections_invalid`. The message is not replayed; send it again after you fix the file. A failed Task Run writes the notice to its `result.md`, and a recurring Task tries again at its next run.
 - **A server that does not start.** The Turn still runs and answers without that server. The reply ends with one note per connection that is not connected:
   - `Connection <name> failed to start.`
   - `Connection <name> needs authentication; check its credentials in .env.`
