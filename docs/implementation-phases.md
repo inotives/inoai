@@ -430,7 +430,7 @@ Delivered:
 - Fail-closed handling: startup refuses an invalid file on Claude homes, and a Turn fails with `turn_failed reason=connections_invalid`.
 - `connection_status` events, failure notes in replies and `result.md`, a `/inoai status` Connections line, and a read-only Connections block in the UI profile view.
 
-Claude homes only. Other providers ignore the file with a startup warning. Memory Reviews stay tool-free. No REST connections, OAuth, or UI and Discord management.
+Claude homes only. Other providers ignore the file with a startup warning. Memory Reviews stay tool-free. No REST connections, OAuth, or UI and Discord management. (IP-0013 later added `anthropic-api` homes.)
 
 ## OpenAI-compatible API runtime (IP-0010)
 
@@ -464,3 +464,17 @@ Delivered:
 - `inoai setup` support and an opt-in live test (`INOAI_LIVE_AGY=1`).
 
 No Connections, ACP mode, sandbox setting, remote agents, or projects. `agy` has no headless normal mode, so the permission rules come from inoai (ADR 0034).
+
+## Connections on Anthropic API homes (IP-0013)
+
+**Purpose:** let `anthropic-api` homes use `connections.json` (IP-0009) through Anthropic's server-side MCP connector. See [ADR 0035](adr/0035-connections-on-api-and-antigravity.md) and [Connections on Anthropic API homes in INSTRUCTIONS.md](../INSTRUCTIONS.md#connections-on-anthropic-api-homes).
+
+Delivered:
+
+- Provider rules on `anthropic-api` homes: `http` connections only, `url` written starting with `https://`, and at most one `Authorization: Bearer ${NAME}` header. Startup, Turns, `inoai connections validate`, `/inoai status`, and the UI apply them.
+- `mcp_servers` (URL and bearer token, never stored) and one `mcp_toolset` per connection, with the `mcp-client-2026-09-15` beta, in chat Turns and Task Runs. The allow list maps to toolset configs.
+- Connection toolsets frozen per thread with the system prompt; the failure kind `connections_changed` when a frozen connection leaves the file.
+- Statuses from tool listings and successful tool results; `unknown` adds no reply note on non-Claude homes.
+- An opt-in live test (`INOAI_LIVE_ANTHROPIC_MCP=1`).
+
+`antigravity` was dropped after a probe: `agy` refuses `mcpServers` in `--settings`, and its only MCP sources are the owner's own configuration (BL-0082). No `stdio` servers, custom headers, or OAuth on `anthropic-api` homes.

@@ -83,6 +83,7 @@ This was chosen over these alternatives:
 - Claude chat Turns and Task Runs load `connections.json` once per Turn, the same way they resolve the Equipped Role. A file change applies from the next Turn, without a restart.
 - Memory Reviews never get connections. They still pass `--strict-mcp-config` with no config, `--tools ""`, and `--safe-mode` (ADR 0010, unchanged). The startup concurrency probe also gets none.
 - **Claude only.** On Codex, OpenCode, and `anthropic-api` homes, a `connections.json` causes only a startup warning: `connections.json is ignored; connections are supported only on Claude homes in this version.` These homes never refuse to start or fail Turns because of the file, even an invalid one. `inoai connections validate` still reports its errors.
+  - Note: [ADR 0035](0035-connections-on-api-and-antigravity.md) adds `anthropic-api` homes, through Anthropic's server-side MCP connector, with their own file rules and per-thread tools. `antigravity` and `openai-compatible` homes also ignore the file. The warning now names Claude and Anthropic API homes.
 
 ## Fail-closed behavior
 
@@ -153,4 +154,4 @@ The UI now reads `connections.json`. It still writes only Tasks and the equipped
 - A server that fails at runtime does not stop the Turn. The owner sees it in the reply note, `/inoai status`, and the UI.
 - The owner's global allow rules and same-name global servers interact with connections. Distinct names avoid surprises.
 - A filled-in secret is on local disk, owner-only, for the length of one Turn.
-- Codex, OpenCode, and `anthropic-api` support, OAuth, and UI management are later features.
+- Codex, OpenCode, and `anthropic-api` support, OAuth, and UI management are later features. (`anthropic-api` support: [ADR 0035](0035-connections-on-api-and-antigravity.md).)

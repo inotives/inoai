@@ -33,6 +33,7 @@ see [README.md](README.md). For the architecture and folder layout, see
   - [Secrets in .env](#secrets-in-env)
   - [Connections commands](#connections-commands)
   - [How connections apply](#how-connections-apply)
+  - [Connections on Anthropic API homes](#connections-on-anthropic-api-homes)
   - [Connection status](#connection-status)
   - [Connection failures](#connection-failures)
   - [Connections limits](#connections-limits)
@@ -381,7 +382,7 @@ Other providers refuse these settings.
 - Chat Turns can read files. File writes, shell commands, web requests, and MCP tools are refused through ask rules, even where your own `agy` allow rules permit them (live-checked for file writes and shell commands). Discord then shows the Antigravity denial notice. Because `agy` ends a headless turn as soon as it refuses a tool, such a Turn has no answer: Discord shows "Antigravity stopped because a tool it tried is not allowed here; nothing was run." Rephrase the request, or opt in per home with `ANTIGRAVITY_MODE`. Skill scripts need the shell, so they also end the Turn unless `ANTIGRAVITY_MODE=auto`. `accept-edits` allows file writes in the project. `auto` uses `agy`'s own auto mode, which runs workspace edits and commands it judges safe without asking.
 - Task Runs can read files and write only inside their result folder. They cannot write in the project, run shell commands, or use MCP, web, or browser tools, whatever `ANTIGRAVITY_MODE` says. A Task Run that tries a refused tool ends with no answer and fails. Two limits remain. In `auto` mode, which is the headless base mode, `agy` treats the system temporary folder as writable. And the `agy` docs do not say whether inoai's session rules add to your global `agy` rules or replace them for the run; if they add, your global `write_file` allow rules can widen where a Task Run may write.
 - Every run is denied the home's `.env`.
-- `connections.json` is ignored with a startup warning. `agy` keeps using its own MCP config.
+- `connections.json` is ignored with a startup warning. `agy` keeps using its own MCP config: it has no per-run way to add servers ([ADR 0035](docs/adr/0035-connections-on-api-and-antigravity.md)).
 
 **Sessions and history.** The first Turn creates an `agy` conversation, and later Turns resume it with `--conversation`. `agent.md` and the Equipped Role are sent before every prompt, because `agy` has no system-prompt setting. `agy` also reads `AGENTS.md` or `GEMINI.md` in the project folder and your global `~/.gemini/GEMINI.md`. Every Turn and every daily Memory Review is saved in your `agy` conversation history. Headless conversations are hidden from Remote Control lists. A Memory Review runs in a temporary folder with every tool denied. Antigravity homes keep global FIFO; there is no cross-session concurrency.
 
@@ -439,6 +440,7 @@ The home runs different threads in parallel without a concurrency probe. Turns i
 | The reply hit the output limit (`max_tokens`) | The reply was too long to finish, so it was not saved to the conversation. Ask for a shorter answer or split the request. |
 | The thread is too long for the model (`context_exhausted`) | This thread's Anthropic API conversation is too long for the model. Use /inoai reset to start a new session. |
 | A saved history row cannot be read (`history_unreadable`) | This thread's saved Anthropic API conversation could not be read. Use /inoai reset to start a new session. |
+| A connection the thread uses was removed from `connections.json` (`connections_changed`) | This thread's connections changed in connections.json. Use /inoai reset to start a new session with the current connections. |
 | The key was rejected (401 or 403) | The Anthropic API key was rejected. Check ANTHROPIC_API_KEY in the runtime home's .env, restart inoai, then send a fresh request. |
 | Rate limit (429) or billing error | Anthropic API usage is unavailable. Check your account locally, then send a fresh request. |
 
@@ -859,12 +861,24 @@ It never prints `command`, `args`, `url`, `headers`, `env`, or `.env` values. Wi
 
 ### How connections apply
 
-- **Claude only.** On Codex, OpenCode, `anthropic-api`, and `openai-compatible` homes, a `connections.json` only prints this warning at startup: `Warning: connections.json is ignored; connections are supported only on Claude homes in this version.` Those homes still start and run Turns, even with an invalid file.
-- **Next Turn.** Each chat Turn and Task Run reads the file when it starts. An edit applies from the next Turn, without a restart. A Turn in progress keeps its servers.
+- **Claude and Anthropic API homes.** On Codex, OpenCode, `openai-compatible`, and `antigravity` homes, a `connections.json` only prints this warning at startup: `Warning: connections.json is ignored; connections are supported only on Claude and Anthropic API homes in this version.` Those homes still start and run Turns, even with an invalid file. `anthropic-api` homes have their own rules: see [Connections on Anthropic API homes](#connections-on-anthropic-api-homes).
+- **Next Turn.** Each chat Turn and Task Run reads the file when it starts. On Claude homes an edit applies from the next Turn, without a restart. A Turn in progress keeps its servers.
 - **Task Runs** use connections the same way chat Turns do. Memory Reviews never use them.
 - **Permissions.** Each `allow` entry becomes a Claude `--allowedTools` entry: `mcp__<name>__<tool>`, or `mcp__<name>` for `"all"`. They are added to `CLAUDE_ALLOWED_TOOLS`. Other tools of the server are denied, and the agent answers without them. Prefer a list of read-only tools to `"all"`.
 - **Your own allow rules still apply.** Claude applies the `permissions.allow` rules in your global and project Claude settings to connection tools by name, including broad patterns. A tool that `allow` leaves out can still run when one of your rules matches it. inoai does not read or change those rules.
 - **Name clashes.** A connection with the same name as one of your global MCP servers hides that server for the Turn, and your allow rules for that name apply to the connection. Use distinct names.
+
+### Connections on Anthropic API homes
+
+An `anthropic-api` home uses Anthropic's server-side MCP connector ([ADR 0035](docs/adr/0035-connections-on-api-and-antigravity.md)). Anthropic's servers connect to your MCP server, so it must be reachable from the internet.
+
+- **Only public https servers with a bearer token.** The file is invalid on these homes when a connection is `stdio`, when its `url` is not written starting with `https://` (a URL that is wholly a `${NAME}` reference is refused too), or when it has any header other than one `Authorization: Bearer ${NAME}`. Startup refuses such a file, and `inoai connections validate`, `/inoai status`, and the UI report it as invalid. If an older `anthropic-api` home had a `connections.json` that was ignored before, check it with `inoai connections validate` before you upgrade.
+- **Allowed tools.** Only the tools in `allow` are offered to the model; `"all"` offers every tool of the server, and an empty list offers none.
+- **Per thread, not per Turn.** A thread's connections and their allowed tools are fixed on its first Turn, because changing a thread's tools can make later Turns fail on current models. A connection you add, or an `allow` change, applies to new threads, or to an existing thread after `/inoai reset`. A rotated token or a changed URL applies from the next Turn. Threads started before connections existed get them only after `/inoai reset`.
+- **A connection removed from the file** fails the thread's next Turn with `This thread's connections changed in connections.json. Use /inoai reset to start a new session with the current connections.` A Task Run fails with the same notice and keeps its schedule.
+- **Status.** The API does not report whether a server connected. A connection shows `connected` when the agent used it in that Turn, and `unknown` otherwise. `unknown` adds no reply note on these homes.
+- **Data.** The token goes to Anthropic in every request, and tool calls and results pass through Anthropic. The MCP connector is not eligible for zero data retention. Tool results are saved in the thread's history in SQLite, like web results.
+- **Live check.** After `npm run build`, run `INOAI_LIVE_ANTHROPIC_MCP=1 node --test dist/inoai/test/agent-runtime/anthropic-api-mcp-live.test.js` with `ANTHROPIC_API_KEY`, `INOAI_LIVE_MCP_URL` (a public https MCP server), `INOAI_LIVE_MCP_TOOL` (a tool that takes no required input), `INOAI_LIVE_MCP_UNLISTED_TOOL`, and optional `INOAI_LIVE_MCP_TOKEN` in your shell. It spends API credit and writes nothing to disk.
 
 ### Connection status
 
@@ -879,7 +893,7 @@ Claude reports each server's status when it starts a Turn. inoai records one `co
 | `Connections: docs (not used yet)` | The connection has no recorded status yet. |
 | `Connections: docs (status unknown)` | The store cannot read statuses (the PostgreSQL store). |
 | `Connections: invalid (run inoai connections validate)` | The file fails the schema check. |
-| `Connections: ignored (Claude only)` | A non-Claude home has a file. |
+| `Connections: ignored (Claude and Anthropic API only)` | A home whose provider ignores connections has a file. |
 
 The line shows at most 20 names, then `and <n> more`.
 
@@ -889,13 +903,13 @@ In the UI, open the agent profile view. The read-only Connections block is below
 - a valid file with no connections: `None`, and `connections.json has no connections` when expanded;
 - a valid file: one row per connection with its name, type, `Tools:` list (`all tools` or `no tools` when it applies), and a `connected`, `failed`, `needs auth`, `unknown`, or `not used yet` status;
 - an invalid file: `Invalid connections.json`, and `connections.json is invalid. Turns fail until you fix it. Run inoai connections validate.` when expanded;
-- a non-Claude home: `Ignored (Claude only)`, and `connections.json is ignored. Connections work only on Claude homes in this version.` when expanded.
+- a home whose provider ignores connections: `Ignored (Claude and Anthropic API only)`, and `connections.json is ignored. Connections work only on Claude and Anthropic API homes in this version.` when expanded.
 
-The UI shows only names, types, allowed tools, and status. It never shows commands, URLs, headers, or env values, never reads `.env`, and never writes `connections.json`. The UI and the status line check the schema only. A missing `.env` reference, a refused key, or a literal secret shows as valid there; run `inoai connections validate` for the full check. The UI takes the provider from the newest Session. A home with no Session yet is shown like a Claude home.
+The UI shows only names, types, allowed tools, and status. It never shows commands, URLs, headers, or env values, never reads `.env`, and never writes `connections.json`. The UI and the status line check the schema only, plus the [Anthropic API rules](#connections-on-anthropic-api-homes) on those homes. A missing `.env` reference, a refused key, or a literal secret shows as valid there; run `inoai connections validate` for the full check. The UI takes the provider from the newest Session. A home with no Session yet is shown like a Claude home.
 
 ### Connection failures
 
-- **Invalid file at startup.** A Claude home refuses to start and prints `Invalid connections file <home>/connections.json: <reason>`.
+- **Invalid file at startup.** A Claude or `anthropic-api` home refuses to start and prints `Invalid connections file <home>/connections.json: <reason>`.
 - **Invalid file while running.** The Turn or Task Run fails before Claude starts. inoai posts `The connections file connections.json is invalid: <reason>. Fix it, then send a fresh request.` and records a `turn_failed` Event with `reason=connections_invalid`. The message is not replayed; send it again after you fix the file. A failed Task Run writes the notice to its `result.md`, and a recurring Task tries again at its next run.
 - **A server that does not start.** The Turn still runs and answers without that server. The reply ends with one note per connection that is not connected:
   - `Connection <name> failed to start.`
@@ -915,7 +929,7 @@ The UI shows only names, types, allowed tools, and status. It never shows comman
   Put every secret in `.env` and use a `${NAME}` reference.
 - inoai does not check URLs or commands beyond the schema. You are responsible for trusting each server. A `stdio` server runs as you, with your file access. Tool results can contain prompt injection, especially from remote servers. Allow only the tools you need.
 - The status is the one Claude reported when the Turn started. A server that fails later in the Turn is not tracked.
-- No OAuth, no Codex, OpenCode, `anthropic-api`, or `openai-compatible` support, and no management from Discord or the UI in this version.
+- No OAuth, no Codex, OpenCode, `openai-compatible`, or `antigravity` support, and no management from Discord or the UI in this version. `anthropic-api` homes support only public https servers with a bearer token.
 
 ### Connections live check
 

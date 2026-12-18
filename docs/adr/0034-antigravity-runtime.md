@@ -36,7 +36,7 @@ Antigravity homes run the daily Memory Review. Each review runs `agy` in a fresh
 - Whether session `--settings` rule arrays merge with or replace the owner's global arrays is not documented and was not probed, because that needs a change to the owner's `agy` settings. If they merge, a global `write_file` allow rule can widen what a Task Run may write. If they replace, each run drops the owner's own global deny and ask rules for that run. Either way inoai's own rules apply.
 - A request that makes the agent reach for a refused tool fails the whole Turn or Task Run, even when the agent could have answered without it. A Task Run then fails with the generic Task failure. Skill scripts need the shell, so on Antigravity homes they end the chat Turn unless `ANTIGRAVITY_MODE=auto`.
 - The behaviour of a signed-out headless run is not proven. Startup's `agy login --status` check is the guard.
-- Connections (`connections.json`) are ignored with the standard non-Claude warning. `agy` keeps using the owner's own MCP config.
+- Connections (`connections.json`) are ignored with the standard warning. `agy` keeps using the owner's own MCP config. `agy` refuses `mcpServers` in `--settings`, so there is no per-run way to add servers ([ADR 0035](0035-connections-on-api-and-antigravity.md)).
 - No ACP server mode, `--sandbox`, remote agents, or projects.
 
 This was chosen over these alternatives:

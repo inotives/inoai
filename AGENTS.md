@@ -58,7 +58,7 @@ specific to this repository:
 - For SPA UI decisions, also read `docs/archived/spa-agent-ui-phase-plan.md`, `docs/adr/0021-health-timeline-history.md`, and `docs/adr/0026-ui-writes-tasks-directly.md`.
 - For chat-proposed Tasks, read `docs/adr/0027-chat-proposed-tasks.md`.
 - For Roles and the Equipped Role, read `docs/adr/0031-equippable-roles.md`.
-- For external app connections (MCP servers in `connections.json`), read `docs/adr/0032-external-app-connections.md`.
+- For external app connections (MCP servers in `connections.json`), read `docs/adr/0032-external-app-connections.md`, and `docs/adr/0035-connections-on-api-and-antigravity.md` for `anthropic-api` homes.
 - For the `openai-compatible` runtime, its local tools, and tool approvals, read `docs/adr/0033-openai-compatible-runtime.md`.
 - For the `antigravity` runtime and the permissions inoai sets on each `agy` run, read `docs/adr/0034-antigravity-runtime.md`.
 
@@ -109,4 +109,4 @@ This file is repository guidance, not an agent persona. The core copies a defaul
 
 ## V1 boundaries
 
-V1 targets macOS, owner-only access, local SQLite, Discord, and the six runtimes above. The SPA UI writes only Tasks (ADR 0026) and the Equipped Role (ADR 0031), and stays on loopback unless explicitly bound to a private LAN address. Connections (ADR 0032) apply to Claude homes only; other providers ignore `connections.json` with a startup warning. Delivered phases and their status are in `docs/implementation-phases.md`. Internet UI access, family access, cross-Agent-Instance Memory sharing, and other adapters wait until their phase is explicitly started.
+V1 targets macOS, owner-only access, local SQLite, Discord, and the six runtimes above. The SPA UI writes only Tasks (ADR 0026) and the Equipped Role (ADR 0031), and stays on loopback unless explicitly bound to a private LAN address. Connections (ADR 0032) apply to Claude homes and, through Anthropic's MCP connector, to `anthropic-api` homes (ADR 0035); other providers ignore `connections.json` with a startup warning. Delivered phases and their status are in `docs/implementation-phases.md`. Internet UI access, family access, cross-Agent-Instance Memory sharing, and other adapters wait until their phase is explicitly started.

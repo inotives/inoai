@@ -634,6 +634,8 @@ Connections (IP-0009, [ADR 0032](adr/0032-external-app-connections.md)) add no t
 
 - `connection_status`: one Event per connection per Turn that called the runtime with connections. `detail` is `name=<connection name> status=<connected|failed|needs_auth|unknown>` and nothing else. `message_id` is the chat message, or NULL for a Task Run. Actors: `conversation-worker` and `task-runtime`. The write is best effort.
 - `turn_failed` with `detail` `reason=connections_invalid`: a Turn or Task Run that failed before the runtime started because `connections.json` could not be used.
+- `turn_failed` with `detail` `reason=connections_changed` (chat: `reason=connections_changed; attempts=1`): on an `anthropic-api` home, a connection frozen with the Agent Session is no longer in `connections.json` ([ADR 0035](adr/0035-connections-on-api-and-antigravity.md)). Only `/inoai reset` recovers.
+- On `anthropic-api` homes, `connection_status` Events are recorded for the thread's frozen connections only.
 
 The SQLite store method `latestConnectionStatuses(names)` returns the newest `connection_status` value for each name; a name with no Event is left out. `/inoai status` and the UI read model use it. The PostgreSQL store writes the same Events but has no such method, so `/inoai status` shows `status unknown` there.
 
@@ -641,7 +643,7 @@ The SQLite store method `latestConnectionStatuses(names)` returns the newest `co
 
 The `anthropic-api` and `openai-compatible` runtimes keep their conversations in SQLite, because their APIs have no server-side session. Both tables are keyed by (`session_id`, `agent_session_id`). They are not part of `/api/ui-data`.
 
-- An `agent_history_sessions` row holds the system prompt (`system_json`) and the tool list (`tools_json`) frozen on the Agent Session's first Turn, and the `model` that froze them. The first stored row wins; a later read returns it unchanged. `anthropic-api` resends it on every Turn. `openai-compatible` keeps it for audit only and always sends the current instructions.
+- An `agent_history_sessions` row holds the system prompt (`system_json`) and the tool list (`tools_json`) frozen on the Agent Session's first Turn, and the `model` that froze them. The first stored row wins; a later read returns it unchanged. `anthropic-api` resends it on every Turn; its `tools_json` also holds one `mcp_toolset` per connection frozen on that Turn (name and allow config only, never a URL or token; [ADR 0035](adr/0035-connections-on-api-and-antigravity.md)). `openai-compatible` keeps it for audit only and always sends the current instructions.
 - An `agent_history` row holds one message. `ordinal` starts at 0 and orders the Agent Session's rows. `role` is `user`, `assistant`, or `system`. `model` is the model that produced an `assistant` row and may be NULL. The format of `content_json` depends on the provider:
   - `anthropic-api`: the content blocks exactly as sent or returned. Filtering happens on replay, not on write.
   - `openai-compatible`: a `user` row holds the user message's content string (the full composed prompt). An `assistant` row holds a JSON array of every message the Turn produced, in order: assistant messages (with any `tool_calls`, without `reasoning_content`), `tool` result messages, and any fixed stub such as `[Turn stopped: step limit]` or `[Turn cancelled]`. Replay expands the array back into messages, so no `tool` role is stored and the `role` CHECK is unchanged.
