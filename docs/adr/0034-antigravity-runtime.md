@@ -19,9 +19,9 @@ The owner wanted inoai to drive the Antigravity CLI (`agy`), which is installed 
 
 `agy` has no headless "normal mode". `agentMode` accepts only `""`, `accept-edits`, `auto`, and `plan`, and `""` behaves as `auto`, which approves workspace writes and "safe" shell commands with no prompt. inoai therefore passes session-only settings with `--settings` on every run. `agy` never saves them, and inoai never edits the owner's `agy` settings, MCP config, or sign-in, and never passes `--dangerously-skip-permissions`.
 
-- **Chat Turns** add `permissions.ask` rules for `write_file(*)`, `command(*)`, `read_url(*)`, `execute_url(*)`, and `mcp(*)`. `agy` cannot ask headlessly, so it refuses them. Reads stay allowed. An ask rule beats the owner's own allow rules and holds even under a global `always-proceed`. `ANTIGRAVITY_MODE=accept-edits` sets that mode and drops the write rule; `ANTIGRAVITY_MODE=auto` sets `auto` and drops all ask rules.
-- **Task Runs** pin `toolPermission` to `request-review`, deny `command(*)` and `write_file(<project folder>)`, and allow `write_file(<result folder>)`, whatever `ANTIGRAVITY_MODE` says. The allow rule matches whole path components, so a sibling folder or `<folder>x` is refused.
-- **A Turn without a policy** is read-only: `request-review` and deny `command(*)` and `write_file(*)`.
+- **Chat Turns** add `permissions.ask` rules for `write_file(*)`, `command(*)`, `read_url(*)`, `execute_url(*)`, and `mcp(*)`. `agy` cannot ask headlessly, so it refuses them. Reads stay allowed. Per the `agy` docs, an ask rule beats the owner's own allow rules and holds even under a global `always-proceed`; the live checks probed `write_file` and shell only. `ANTIGRAVITY_MODE=accept-edits` sets that mode and drops the write rule; `ANTIGRAVITY_MODE=auto` sets `auto` and drops all ask rules.
+- **Task Runs** pin `toolPermission` to `request-review`, deny `command(*)`, `mcp(*)`, `read_url(*)`, `execute_url(*)`, and `write_file(<project folder>)` (as configured and as its real path), and allow `write_file(<result folder>)` (its real path), whatever `ANTIGRAVITY_MODE` says. The allow rule matches whole path components, so a sibling folder or `<folder>x` is refused.
+- **A Turn without a policy** is read-only: `request-review` and deny `command(*)`, `write_file(*)`, `mcp(*)`, `read_url(*)`, and `execute_url(*)`.
 - **Every run** denies `read_file` and `write_file` on the runtime home's `.env`, by its path and its real path. Startup also refuses an Antigravity home whose working folder is or contains the runtime home, with the same check as Claude homes (IP-0011 T-0005).
 
 Refused tools are counted from tool steps whose error starts with `permission check failed` and from the stderr auto-denial lines, and reported through the existing denial notifier. When `agy` refuses a tool it ends the headless turn with no answer. Such a Turn is a non-replayable `uncertain` failure, but it shows a fixed notice that names the cause and the `ANTIGRAVITY_MODE` opt-in instead of the generic "can't confirm" notice.
@@ -33,8 +33,8 @@ Antigravity homes run the daily Memory Review. Each review runs `agy` in a fresh
 ## Limits
 
 - `agy` treats the system temporary folder like the workspace in `auto` mode, so a Task Run can write there.
-- Session `--settings` can add rules but cannot remove the owner's global rules. A global `write_file` allow rule can widen what a Task Run may write. Whether session rule arrays merge with or replace the owner's global arrays is not documented and was not probed, because that needs a change to the owner's `agy` settings.
-- In chat, a request that makes the agent reach for a refused tool fails the whole Turn, even when the agent could have answered without it.
+- Whether session `--settings` rule arrays merge with or replace the owner's global arrays is not documented and was not probed, because that needs a change to the owner's `agy` settings. If they merge, a global `write_file` allow rule can widen what a Task Run may write. If they replace, each run drops the owner's own global deny and ask rules for that run. Either way inoai's own rules apply.
+- A request that makes the agent reach for a refused tool fails the whole Turn or Task Run, even when the agent could have answered without it. A Task Run then fails with the generic Task failure. Skill scripts need the shell, so on Antigravity homes they end the chat Turn unless `ANTIGRAVITY_MODE=auto`.
 - The behaviour of a signed-out headless run is not proven. Startup's `agy login --status` check is the guard.
 - Connections (`connections.json`) are ignored with the standard non-Claude warning. `agy` keeps using the owner's own MCP config.
 - No ACP server mode, `--sandbox`, remote agents, or projects.

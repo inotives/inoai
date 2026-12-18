@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 import { RuntimeFailure, reviewInstructions } from "../../agent-runtime/ports.js";
@@ -58,7 +58,7 @@ const usageError = /quota|rate[- ]?limit|resource[_ ]exhausted|too many requests
 const maxCheckBytes = 65_536;
 export const antigravityAuthenticationNotice = "Antigravity could not use your Google sign-in. Run agy locally to sign in again, then send a fresh request.";
 // agy ends a headless turn with no answer once it refuses a tool, so such a Turn is a clean refusal, not an unknown state.
-export const antigravityRefusedToolNotice = "Antigravity stopped because a tool it tried is not allowed in chat; nothing was run. Ask without that tool, or set ANTIGRAVITY_MODE in .env to allow it.";
+export const antigravityRefusedToolNotice = "Antigravity stopped because a tool it tried is not allowed here; nothing was run. Ask without that tool. ANTIGRAVITY_MODE in .env can allow file writes or commands in chat.";
 
 export class AntigravityRuntime implements AgentRuntime {
   readonly displayName = "Antigravity";
@@ -133,12 +133,15 @@ export class AntigravityRuntime implements AgentRuntime {
   }
 
   /**
-   * The settings for one Turn in `projectPath`. A missing policy is read-only, never chat (`TurnToolPolicy`).
+   * The settings for one Turn in the project folder, given as every path form to deny (the path as configured and its
+   * real path). A missing policy is read-only, never chat (`TurnToolPolicy`).
    * agy has no headless normal mode: `agentMode` `""` behaves as `auto`, which approves workspace writes and "safe"
    * commands. Ask rules (refused headlessly) and deny rules therefore carry the policy (IP-0012 D1b, D2).
    */
-  settingsFor(policy: TurnToolPolicy | undefined, projectPath: string): AntigravitySettings {
+  settingsFor(policy: TurnToolPolicy | undefined, projectPaths: readonly string[]): AntigravitySettings {
     const envDeny = this.protectedFiles.flatMap((file) => [`read_file(${file})`, `write_file(${file})`]);
+    // Outside chat, no MCP, web, or browser tool runs: they can act beyond the result folder (`TurnToolPolicy`).
+    const remoteDeny = ["mcp(*)", "read_url(*)", "execute_url(*)"];
     const effective = policy ?? { mode: "read-only" };
     switch (effective.mode) {
       case "chat": {
@@ -152,9 +155,10 @@ export class AntigravityRuntime implements AgentRuntime {
         // D2, D7: no shell, no project writes, writes only in the result folder, and a global always-proceed cannot
         // bypass it. Other writes outside the workspace are refused because agy cannot approve them headlessly.
         return { agentMode: "", toolPermission: "request-review",
-          permissions: { allow: [`write_file(${effective.writeRoot})`], deny: ["command(*)", `write_file(${projectPath})`, ...envDeny] } };
+          permissions: { allow: [`write_file(${effective.writeRoot})`],
+            deny: ["command(*)", ...remoteDeny, ...[...new Set(projectPaths)].map((path) => `write_file(${path})`), ...envDeny] } };
       case "read-only":
-        return { agentMode: "", toolPermission: "request-review", permissions: { deny: ["command(*)", "write_file(*)", ...envDeny] } };
+        return { agentMode: "", toolPermission: "request-review", permissions: { deny: ["command(*)", "write_file(*)", ...remoteDeny, ...envDeny] } };
     }
   }
 
@@ -255,7 +259,14 @@ export class AntigravityRuntime implements AgentRuntime {
     const active: ActiveTurn = { keys: new Set([sessionId]) };
     this.active.set(sessionId, active);
     try {
-      const attempt = yield* this.attempt(session, personaPrompt(session.instructions, prompt), this.settingsFor(options.toolPolicy, session.projectPath), active);
+      // agy works in the resolved folder, so the project deny names the path as configured and its real path. The
+      // Task write root is real-pathed too, so the allow rule matches what agy writes (a missing folder keeps its path).
+      const projectPath = resolve(session.projectPath);
+      const projectPaths = [projectPath, await realpath(projectPath).catch(() => projectPath)];
+      const policy = options.toolPolicy?.mode === "task"
+        ? { mode: "task" as const, writeRoot: await realpath(resolve(options.toolPolicy.writeRoot)).catch(() => resolve((options.toolPolicy as { writeRoot: string }).writeRoot)) }
+        : options.toolPolicy;
+      const attempt = yield* this.attempt(session, personaPrompt(session.instructions, prompt), this.settingsFor(policy, projectPaths), active);
       const { result } = attempt;
       const response = typeof result?.response === "string" ? result.response : "";
       const answered = !attempt.spawnFailed && !attempt.mismatched && !attempt.timedOut && !active.cancelRequested

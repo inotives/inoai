@@ -91,7 +91,7 @@ common words. Keep paths, identifiers, and command names exact.
 - Keep per-Session turns FIFO. Never process two turns for the same Agent Session concurrently: the runtimes resume one CLI session per Agent Session, and two turns would corrupt it.
 - Chat-proposed Tasks need an owner click on their confirm card (ADR 0027). Store a proposal in `task_proposals` and change `tasks` only on confirm. Accept `inoai-task` blocks only from owner turns in normal conversations. Never archive or post the raw block.
 - Preserve the configured CLI's skills, MCP servers, sandbox, and approval policy. Never silently elevate permissions.
-- Exception: on `antigravity` homes inoai adds session-only ask and deny rules to every `agy` run (ADR 0034), because headless `agy` approves edits on its own. These rules only narrow what `agy` may do; never widen them.
+- Exception: on `antigravity` homes inoai adds session-only ask and deny rules to every `agy` run (ADR 0034), because headless `agy` approves edits on its own. Never add a rule that allows more than ADR 0034 does.
 - Every bot ignores bot-authored messages. Cross-agent mentions inside a thread are not handoffs.
 - Keep secrets out of SQLite, logs, Discord, UI data, and committed files.
 - Exception: on `openai-compatible` homes, `agent_history` stores tool arguments verbatim (approved commands, paths, and write contents) and tool results with only value-shaped secrets masked (ADR 0033). inoai's own configuration handling never writes API keys to SQLite, but a key that an approved command or a file read prints is stored there unless it matches a masked key shape (`nvapi-`, `sk-`, and the other shapes in ADR 0033 "Masking").

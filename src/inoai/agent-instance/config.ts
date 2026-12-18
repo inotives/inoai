@@ -97,7 +97,7 @@ export type Configuration = {
   openAiCompatibleReasoningEffort?: OpenAiCompatibleReasoningEffort;
   /** `OPENAI_COMPATIBLE_MAX_TOKENS` for an openai-compatible home, or 16384 when unset. */
   openAiCompatibleMaxTokens?: number;
-  /** Owner opt-in from `ANTIGRAVITY_MODE`: the `agy` agent mode for chat Turns. Unset means normal mode. */
+  /** Owner opt-in from `ANTIGRAVITY_MODE`: the `agy` agent mode for chat Turns. Unset refuses writes, shell, web, and MCP in chat (ADR 0034). */
   antigravityMode?: AntigravityMode;
   /** `ANTIGRAVITY_MODEL` for an antigravity home. Unset means the owner's `agy` default. */
   antigravityModel?: string;

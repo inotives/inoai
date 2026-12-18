@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -243,24 +243,46 @@ test("the --settings JSON matches each policy and always denies the runtime home
     const env = ["read_file(/home/inoai-connect/.env)", "write_file(/home/inoai-connect/.env)"];
     const ask = ["write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "mcp(*)"];
     const normal = await runtimeFor(fake);
-    assert.deepEqual(normal.settingsFor({ mode: "chat" }, "/p"), { agentMode: "", permissions: { ask, deny: env } });
-    assert.deepEqual((await runtimeFor(fake, { mode: "accept-edits" })).settingsFor({ mode: "chat" }, "/p"),
+    assert.deepEqual(normal.settingsFor({ mode: "chat" }, ["/p"]), { agentMode: "", permissions: { ask, deny: env } });
+    assert.deepEqual((await runtimeFor(fake, { mode: "accept-edits" })).settingsFor({ mode: "chat" }, ["/p"]),
       { agentMode: "accept-edits", permissions: { ask: ask.slice(1), deny: env } });
-    assert.deepEqual((await runtimeFor(fake, { mode: "auto" })).settingsFor({ mode: "chat" }, "/p"), { agentMode: "auto", permissions: { deny: env } });
+    assert.deepEqual((await runtimeFor(fake, { mode: "auto" })).settingsFor({ mode: "chat" }, ["/p"]), { agentMode: "auto", permissions: { deny: env } });
     // Task Runs ignore ANTIGRAVITY_MODE, pin request-review, and deny the project explicitly.
-    assert.deepEqual((await runtimeFor(fake, { mode: "auto" })).settingsFor({ mode: "task", writeRoot: "/home/inoai-connect/results/4/9" }, "/p"), {
+    assert.deepEqual((await runtimeFor(fake, { mode: "auto" })).settingsFor({ mode: "task", writeRoot: "/home/inoai-connect/results/4/9" }, ["/p", "/private/p", "/p"]), {
       agentMode: "", toolPermission: "request-review",
-      permissions: { allow: ["write_file(/home/inoai-connect/results/4/9)"], deny: ["command(*)", "write_file(/p)", ...env] },
+      permissions: { allow: ["write_file(/home/inoai-connect/results/4/9)"],
+        deny: ["command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "write_file(/p)", "write_file(/private/p)", ...env] },
     });
-    const readOnly = { agentMode: "", toolPermission: "request-review", permissions: { deny: ["command(*)", "write_file(*)", ...env] } };
-    assert.deepEqual(normal.settingsFor({ mode: "read-only" }, "/p"), readOnly);
-    assert.deepEqual(normal.settingsFor(undefined, "/p"), readOnly);
+    const readOnly = { agentMode: "", toolPermission: "request-review", permissions: { deny: ["command(*)", "write_file(*)", "mcp(*)", "read_url(*)", "execute_url(*)", ...env] } };
+    assert.deepEqual(normal.settingsFor({ mode: "read-only" }, ["/p"]), readOnly);
+    assert.deepEqual(normal.settingsFor(undefined, ["/p"]), readOnly);
     // The settings reach argv unchanged; a Turn without a policy is read-only.
     const id = await normal.createSession("/tmp", "Persona");
     await collect(normal.runTurn(id, "hi"));
     const [call] = await fake.calls();
     assert.deepEqual(settingsArg(call), readOnly);
   } finally { await fake.cleanup(); }
+});
+
+test("a Task Run denies the project by its configured and real path and allows the real result folder", async () => {
+  const fake = await fakeCli([{ lines: success() }]);
+  const root = await realpath(await mkdtemp(join(tmpdir(), "inoai-agy-paths-")));
+  try {
+    await mkdir(join(root, "project"));
+    await mkdir(join(root, "home", "results", "1", "1"), { recursive: true });
+    await symlink(join(root, "project"), join(root, "project-link"));
+    await symlink(join(root, "home"), join(root, "home-link"));
+    const runtime = await runtimeFor(fake);
+    const id = await runtime.createSession(join(root, "project-link"), "Persona");
+    await collect(runtime.runTurn(id, "hi", { toolPolicy: { mode: "task", writeRoot: join(root, "home-link", "results", "1", "1") } }));
+    const permissions = settingsArg((await fake.calls())[0]).permissions as { allow: string[]; deny: string[] };
+    assert.deepEqual(permissions.allow, [`write_file(${join(root, "home", "results", "1", "1")})`]);
+    assert.ok(permissions.deny.includes(`write_file(${join(root, "project-link")})`));
+    assert.ok(permissions.deny.includes(`write_file(${join(root, "project")})`));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await fake.cleanup();
+  }
 });
 
 test("connect refuses a missing CLI, a signed-out CLI, and an unlisted model, and checks models only when one is set", async () => {
