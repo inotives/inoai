@@ -11,16 +11,18 @@ import type { AntigravityEffort, AntigravityMode } from "../../agent-instance/co
 // OpenCode adapter rebinds to `ses_`. Both keys map to one state. "orphaned": an inoai key from an earlier process
 // that never received its conversation ID, so there is nothing to resume.
 type SessionState = { projectPath: string; instructions: string; conversationId?: string; orphaned: boolean };
-type ActiveTurn = { child?: ChildProcess; exited?: Promise<void>; cancelRequested?: boolean };
+// Registered under every key of its session (the inoai key and, once bound, the conversation ID), so a caller that
+// moved to the streamed ID can still cancel the Turn and cannot start a second one.
+type ActiveTurn = { child?: ChildProcess; exited?: Promise<void>; cancelRequested?: boolean; keys: Set<string> };
 type Usage = { input_tokens?: unknown; output_tokens?: unknown; thinking_tokens?: unknown; cache_read_tokens?: unknown };
 type StreamEvent = {
   event?: unknown;
   conversation_id?: unknown;
   step_update?: { step_type?: unknown; state?: unknown; tool_info?: { error?: { message?: unknown } } };
-  result?: { conversation_id?: unknown; status?: unknown; response?: unknown; error?: unknown; num_turns?: unknown; usage?: Usage };
+  result?: { conversation_id?: unknown; status?: unknown; response?: unknown; error?: unknown; usage?: Usage };
 };
 type Result = NonNullable<StreamEvent["result"]>;
-type Attempt = { spawnFailed: boolean; timedOut: boolean; mismatched: boolean; initSeen: boolean; exitCode: number | null; result?: Result; stepDenials: number; stderrDenials: number };
+type Attempt = { spawnFailed: boolean; timedOut: boolean; mismatched: boolean; exitCode: number | null; result?: Result; stepDenials: number; stderrDenials: number };
 
 /** The `agy` settings for one run, passed with `--settings` and never saved by `agy`. */
 export type AntigravitySettings = { agentMode: string; toolPermission?: "request-review"; permissions: { allow?: string[]; deny: string[] } };
@@ -47,7 +49,7 @@ const permissionRefusal = "permission check failed";
 // stderr names each tool that headless mode auto-denied. Only matching lines are counted; nothing else is read.
 const stderrAutoDenial = /headless mode cannot prompt for, so it was auto-denied/;
 const notFoundError = /^conversation "[^"]*" not found$/;
-const authenticationError = /authenticat|sign[- ]?in|log ?in|unauthori[sz]ed|credential/i;
+const authenticationError = /authenticat|unauthori[sz]ed|not signed in|sign[- ]?in (?:is )?required|login (?:is )?required/i;
 const usageError = /quota|rate[- ]?limit|resource[_ ]exhausted|too many requests|\b429\b|credits/i;
 const maxCheckBytes = 65_536;
 export const antigravityAuthenticationNotice = "Antigravity could not use your Google sign-in. Run agy locally to sign in again, then send a fresh request.";
@@ -146,14 +148,14 @@ export class AntigravityRuntime implements AgentRuntime {
     if (this.active.has(sessionId)) throw new Error("Agent Session has an active turn");
     if (this.closed) throw new RuntimeFailure("pre_start", true);
     if (session.orphaned) throw new RuntimeFailure("session_missing");
-    const active: ActiveTurn = {};
+    const active: ActiveTurn = { keys: new Set([sessionId]) };
     this.active.set(sessionId, active);
     try {
       const attempt = yield* this.attempt(session, personaPrompt(session.instructions, prompt), this.settingsFor(options.toolPolicy), active);
       const { result } = attempt;
       const response = typeof result?.response === "string" ? result.response : "";
       const answered = !attempt.spawnFailed && !attempt.mismatched && !attempt.timedOut && !active.cancelRequested
-        && result?.status === "SUCCESS" && Boolean(session.conversationId) && response.trim() !== "";
+        && attempt.exitCode === 0 && result?.status === "SUCCESS" && Boolean(session.conversationId) && response.trim() !== "";
       // agy already refused these tools; reporting them never changes the Turn's own outcome.
       const denials = Math.max(attempt.stepDenials, attempt.stderrDenials);
       if (denials > 0) {
@@ -173,13 +175,11 @@ export class AntigravityRuntime implements AgentRuntime {
       if (result?.status === "ERROR" && notFoundError.test(error)) throw new RuntimeFailure("session_missing");
       if (result?.status === "ERROR" && authenticationError.test(error)) throw new RuntimeFailure("authentication");
       if (result?.status === "ERROR" && usageError.test(error)) throw new RuntimeFailure("usage");
-      // No init event and no turn: agy refused the run before it recorded the prompt, so a replay is safe.
-      if (!attempt.initSeen && result?.num_turns === 0) throw new RuntimeFailure("pre_start", true);
-      // Includes a SUCCESS with an empty response: never an empty answer.
+      // Anything else, including a SUCCESS with an empty response, is never an answer and never replayed.
       throw new RuntimeFailure("uncertain");
     } finally {
       await this.stop(active, "SIGINT");
-      this.active.delete(sessionId);
+      for (const key of active.keys) this.active.delete(key);
     }
   }
 
@@ -203,7 +203,7 @@ export class AntigravityRuntime implements AgentRuntime {
   }
 
   private async *attempt(session: SessionState, text: string, settings: AntigravitySettings, active: ActiveTurn): AsyncGenerator<RuntimeEvent, Attempt> {
-    const outcome: Attempt = { spawnFailed: false, timedOut: false, mismatched: false, initSeen: false, exitCode: null, stepDenials: 0, stderrDenials: 0 };
+    const outcome: Attempt = { spawnFailed: false, timedOut: false, mismatched: false, exitCode: null, stepDenials: 0, stderrDenials: 0 };
     // No shell and the inherited environment.
     const child = spawn(this.executable, this.args(settings, session.conversationId), { cwd: session.projectPath, stdio: ["pipe", "pipe", "pipe"] });
     const lines: string[] = [];
@@ -236,7 +236,6 @@ export class AntigravityRuntime implements AgentRuntime {
         try { event = JSON.parse(lines.shift()!) as StreamEvent; } catch { continue; }
         if (typeof event !== "object" || event === null || outcome.mismatched) continue;
         if (event.event === "init") {
-          outcome.initSeen = true;
           const id = event.conversation_id;
           if (typeof id !== "string" || !conversationIdPattern.test(id) || (session.conversationId && id !== session.conversationId)) {
             // A malformed or different ID is never bound or passed on; the Turn fails closed.
@@ -247,6 +246,8 @@ export class AntigravityRuntime implements AgentRuntime {
           if (!session.conversationId) {
             session.conversationId = id;
             this.sessions.set(id, session);
+            active.keys.add(id);
+            this.active.set(id, active);
             yield { type: "session", id };
           }
         } else if (event.event === "step_update") {

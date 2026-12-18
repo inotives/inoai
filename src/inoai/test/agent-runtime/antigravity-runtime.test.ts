@@ -153,7 +153,7 @@ test("an unknown conversation, a stored non-agy ID, and a different streamed ID 
   } finally { await fake.cleanup(); }
 });
 
-test("sign-in, quota, and pre-start errors map to their failure kinds", async () => {
+test("sign-in and quota errors map to their kinds, and any other error is uncertain and never replay-safe", async () => {
   const error = (message: string, turns = 0) => ({ lines: [{ event: "result", result: { conversation_id: "", status: "ERROR", response: "", error: message, num_turns: turns } }], exit: 1 });
   const fake = await fakeCli([error("authentication required"), error("RESOURCE_EXHAUSTED: quota exceeded for this model", 1), error("Error: empty prompt"), error("model failed", 1)]);
   try {
@@ -161,10 +161,11 @@ test("sign-in, quota, and pre-start errors map to their failure kinds", async ()
     const id = await runtime.createSession("/tmp", "Persona");
     assert.equal((await failure(runtime.runTurn(id, "hi", chat))).kind, "authentication");
     assert.equal((await failure(runtime.runTurn(id, "hi", chat))).kind, "usage");
-    const preStart = await failure(runtime.runTurn(id, "hi", chat));
-    assert.equal(preStart.kind, "pre_start");
-    assert.equal(preStart.replaySafe, true);
-    assert.equal((await failure(runtime.runTurn(id, "hi", chat))).kind, "uncertain");
+    for (let index = 0; index < 2; index++) {
+      const other = await failure(runtime.runTurn(id, "hi", chat));
+      assert.equal(other.kind, "uncertain");
+      assert.equal(other.replaySafe, false);
+    }
   } finally { await fake.cleanup(); }
 });
 
@@ -196,6 +197,35 @@ test("an idle Turn times out and a cancelled Turn reports cancelled", async () =
     await new Promise((resolve) => setTimeout(resolve, 500));
     await slow.cancel(conversation);
     assert.equal((await pending).kind, "cancelled");
+  } finally { await fake.cleanup(); }
+});
+
+test("a Turn on a fresh session can be cancelled by its streamed conversation ID, which also guards a second Turn", async () => {
+  const fake = await fakeCli([{ lines: [init], onSigint: [result("INTERRUPTED", "")] }]);
+  try {
+    const runtime = await runtimeFor(fake, { idleTimeoutMs: 10_000 });
+    const id = await runtime.createSession("/tmp", "Persona");
+    const turn = runtime.runTurn(id, "hi", { toolPolicy: { mode: "task", writeRoot: "/tmp/results/1/1" } })[Symbol.asyncIterator]();
+    assert.deepEqual((await turn.next()).value, { type: "session", id: conversation });
+    await assert.rejects(runtime.resumeSession(conversation, "/tmp", "Persona"), /active turn/);
+    const rest = (async () => { try { await turn.next(); } catch (error) { return error; } assert.fail("expected a failure"); })();
+    const started = Date.now();
+    await runtime.cancel(conversation);
+    const error = await rest;
+    assert(error instanceof RuntimeFailure);
+    assert.equal(error.kind, "cancelled");
+    assert.ok(Date.now() - started < 5_000);
+    // Both keys are released afterwards.
+    await runtime.resumeSession(conversation, "/tmp", "Persona");
+  } finally { await fake.cleanup(); }
+});
+
+test("a SUCCESS result from a run that exits non-zero is not an answer", async () => {
+  const fake = await fakeCli([{ lines: success(), exit: 3 }]);
+  try {
+    const runtime = await runtimeFor(fake);
+    const id = await runtime.createSession("/tmp", "Persona");
+    assert.equal((await failure(runtime.runTurn(id, "hi", chat))).kind, "uncertain");
   } finally { await fake.cleanup(); }
 });
 
