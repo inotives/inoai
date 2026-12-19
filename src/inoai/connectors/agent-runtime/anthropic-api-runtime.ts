@@ -46,6 +46,13 @@ export const anthropicApiAuthenticationNotice = "The Anthropic API key was rejec
 export const anthropicApiRefusalNotice = "The model declined this request, so this reply was not saved to the conversation. You can rephrase it and try again.";
 /** Fixed answer when the reply hit the output limit. Never carries API text; excluded from Memory Review. */
 export const anthropicApiMaxTokensNotice = "The reply was too long to finish, so it was not saved to the conversation. Ask for a shorter answer or split the request.";
+/** Fixed notice when the API could not use a connection's server (ADR 0035 D8). Names only the connection. */
+export function anthropicApiConnectionNotice(name: string): string {
+  return `Connection ${name} could not be reached or rejected its credentials; check connections.json and .env.`;
+}
+// The API's 400 for an MCP server it could not use, as the IP-0013 live check saw it:
+// "mcp_servers[0] 'bad': Connection error while communicating with MCP server. ..."
+const mcpServerErrorPattern = /^mcp_servers\[\d+\] '([a-z0-9][a-z0-9_-]{0,31})':/;
 
 // Models that accept server-side refusal fallbacks (`fallbacks: "default"`). Other models get neither the beta nor the param.
 const fallbackModels = new Set(["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"]);
@@ -150,10 +157,19 @@ export class AnthropicApiRuntime implements AgentRuntime {
       // with connections always reports, even an empty list, so a thread frozen without them records no status.
       if (options.connections) yield { type: "connection_status", connections: frozen.map((name) => ({ name, status: "unknown" as const })) };
       for (let continuations = 0; ; continuations++) {
-        const message = yield* this.request(turn, { model: this.model, max_tokens: this.maxTokens, system, tools, messages: replayable(messages),
+        let message: BetaMessage;
+        try {
+          message = yield* this.request(turn, { model: this.model, max_tokens: this.maxTokens, system, tools, messages: replayable(messages),
           thinking: { type: "adaptive" }, ...(this.effort ? { output_config: { effort: this.effort } } : {}), cache_control: { type: "ephemeral" },
           ...(betas.length ? { betas } : {}), ...(fallbackModels.has(this.model) ? { fallbacks: "default" as const } : {}),
-          ...(mcpServers.length ? { mcp_servers: mcpServers } : {}) });
+          ...(mcpServers.length ? { mcp_servers: mcpServers } : {}) }, frozen);
+        } catch (error) {
+          // D8: the API refused the request because it could not use a connection's server. Report it as failed.
+          if (error instanceof ConnectionFailure) {
+            yield { type: "connection_status", connections: frozen.map((name) => ({ name, status: name === error.connection ? "failed" as const : "unknown" as const })) };
+          }
+          throw error;
+        }
         const usage = usageEvent(message.usage);
         if (usage) yield usage;
         // Thinking and server-tool blocks are kept unchanged so the next request can replay them.
@@ -210,7 +226,7 @@ export class AnthropicApiRuntime implements AgentRuntime {
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const events = this.request(turn, { model: this.model, max_tokens: Math.min(this.maxTokens, anthropicApiReviewMaxTokens),
-        system: reviewInstructions, messages: [{ role: "user", content: textContent(prompt) }] }, this.reviewIdleTimeoutMs);
+        system: reviewInstructions, messages: [{ role: "user", content: textContent(prompt) }] }, [], this.reviewIdleTimeoutMs);
       let next = await events.next();
       while (!next.done) next = await events.next();
       const message = next.value;
@@ -267,7 +283,7 @@ export class AnthropicApiRuntime implements AgentRuntime {
     }
   }
 
-  private async *request(turn: ActiveTurn, params: MessageCreateParamsBase, idleTimeoutMs = this.idleTimeoutMs): AsyncGenerator<RuntimeEvent, BetaMessage> {
+  private async *request(turn: ActiveTurn, params: MessageCreateParamsBase, connections: readonly string[] = [], idleTimeoutMs = this.idleTimeoutMs): AsyncGenerator<RuntimeEvent, BetaMessage> {
     if (turn.cancelled) throw new RuntimeFailure("cancelled");
     const idle = setTimeout(() => {
       turn.timedOut = true;
@@ -282,15 +298,27 @@ export class AnthropicApiRuntime implements AgentRuntime {
       }
       return await stream.finalMessage();
     } catch (error) {
-      throw failure(turn, error);
+      throw failure(turn, error, connections);
     } finally {
       clearTimeout(idle);
     }
   }
 }
 
-// Maps an SDK error to a fixed failure kind. SDK messages and response bodies are never carried forward.
-function failure(turn: ActiveTurn, error: unknown): RuntimeFailure {
+/**
+ * A request the API refused before streaming because it could not use one connection's server (ADR 0035 D8). Nothing
+ * ran, so it is a `pre_start` failure, but not replay-safe: the same server would fail again. It carries the fixed
+ * notice naming the connection, and it does not drop the worker to global FIFO as `uncertain` would.
+ */
+class ConnectionFailure extends RuntimeFailure {
+  constructor(readonly connection: string) {
+    super("pre_start", false, anthropicApiConnectionNotice(connection));
+  }
+}
+
+// Maps an SDK error to a fixed failure kind. SDK messages and response bodies are never carried forward; only a
+// connection name that matches one of this Turn's connections is read from an MCP server error.
+function failure(turn: ActiveTurn, error: unknown, connections: readonly string[] = []): RuntimeFailure {
   if (error instanceof RuntimeFailure) return error;
   if (turn.cancelled) return new RuntimeFailure("cancelled");
   if (turn.timedOut) return new RuntimeFailure("timed_out");
@@ -302,6 +330,8 @@ function failure(turn: ActiveTurn, error: unknown): RuntimeFailure {
   if (error.status === 401 || error.status === 403) return new RuntimeFailure("authentication");
   if (error.status === 429 || error.type === "billing_error") return new RuntimeFailure("usage");
   if (error.status === 400 && /prompt is too long/i.test(error.apiMessage ?? "")) return new RuntimeFailure("context_exhausted");
+  const server = error.status === 400 ? mcpServerErrorPattern.exec(error.apiMessage ?? "")?.[1] : undefined;
+  if (server !== undefined && connections.includes(server)) return new ConnectionFailure(server);
   if (error.status >= 500) return new RuntimeFailure("pre_start", true);
   return new RuntimeFailure("uncertain");
 }

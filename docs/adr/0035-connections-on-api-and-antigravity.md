@@ -58,7 +58,9 @@ On non-Claude homes an `unknown` status adds no reply note and no `## Connection
 
 ### Failures (D8)
 
-The API does not document how it reports an unreachable server or a rejected token. Such an error keeps ADR 0030's mapping: a 400 before the first stream event is the generic `uncertain` failure, and the notice never carries API text. As for any `uncertain` failure, the worker then drops to global FIFO until restart, so a broken connection can end per-Session concurrency on that home. Whether the API accepts a toolset with no enabled tools (an empty `allow`) is also unchecked. The opt-in live test, run with a bad token or URL and with an empty `allow`, can show the real behavior later.
+The IP-0013 live check showed that the API refuses a request before streaming when it cannot use a connection's server: HTTP 400 `invalid_request_error` with a message that starts `mcp_servers[<i>] '<name>': Connection error while communicating with MCP server.` When `<name>` is one of the Turn's connections, the Turn fails as a non-replayable `pre_start` failure with the fixed notice `Connection <name> could not be reached or rejected its credentials; check connections.json and .env.`, and that connection's status is recorded as `failed`. Nothing ran, so the worker does not drop to global FIFO and the request is not retried. Only the connection name is read from the error; no API text reaches the notice. Any other 400 keeps ADR 0030's mapping: the generic `uncertain` failure, which drops the worker to global FIFO until restart (BL-0085).
+
+The live check also showed that the API accepts a toolset with no enabled tools (an empty `allow`). How the API reports a rejected token was not seen: the public server used for the check ignores tokens.
 
 ### Data flow
 

@@ -21,8 +21,8 @@ The conversation worker calls `fallbackToGlobal()` after any `uncertain` or `tim
 
 ## Discussion
 
-- None yet.
+- [2026-12-19] IP-0013 live check: an unreachable MCP server gives a 400 naming the server; inoai now maps it to a non-replayable `pre_start` with a connection notice (ADR 0035 D8), so that case no longer drops to global FIFO. Other pre-stream 400s still do.
 
 ## Open questions
 
-- What does the API return for an unreachable MCP server or a rejected token?
+- What does the API return for a rejected MCP token? (An unreachable server is answered: see Discussion.)

@@ -9,7 +9,7 @@ import type { Configuration } from "../../agent-instance/config.js";
 import { RuntimeFailure, reviewInstructions } from "../../agent-runtime/ports.js";
 import type { ApiTurnConnections, RuntimeEvent, RuntimeFailureKind } from "../../agent-runtime/ports.js";
 import { createAnthropicApiClient } from "../../connectors/agent-runtime/anthropic-api-client.js";
-import { AnthropicApiRuntime, anthropicApiMaxTokensNotice, anthropicApiMcpBeta, anthropicApiRefusalNotice, anthropicApiTools, connectionToolset } from "../../connectors/agent-runtime/anthropic-api-runtime.js";
+import { AnthropicApiRuntime, anthropicApiConnectionNotice, anthropicApiMaxTokensNotice, anthropicApiMcpBeta, anthropicApiRefusalNotice, anthropicApiTools, connectionToolset } from "../../connectors/agent-runtime/anthropic-api-runtime.js";
 import type { AnthropicApiRuntimeOptions } from "../../connectors/agent-runtime/anthropic-api-runtime.js";
 import { openDatabase } from "../../connectors/persistence/sqlite/legacy-database.js";
 import { createSqliteOperationalStore } from "../../connectors/persistence/sqlite/operational-store.js";
@@ -706,4 +706,27 @@ test("replay leaves out an unmatched mcp_tool_use before the final fallback bloc
   await runtime.resumeSession(agentSessionId, ctx.deployment, "You are inoai.");
   await collect(runtime, agentSessionId, "again", connections);
   assert.deepEqual(api.calls[1]!.body.messages, [user("go"), { role: "assistant", content: [mcpUse, mcpResult, fallback, { type: "text", text: "c" }] }, user("again")]);
+});
+
+test("an API 400 naming a connection's server fails as non-replayable pre_start with the connection notice and a failed status", async (t) => {
+  const ctx = await fixture(t);
+  const refused = (name: string) => ({ status: 400, body: errorBody("invalid_request_error",
+    `mcp_servers[0] '${name}': Connection error while communicating with MCP server. The server may be unavailable or unresponsive.`) });
+  const { runtime, api } = ctx.runtime([refused("docs"), refused("someone-else")]);
+  const { agentSessionId } = await ctx.start(runtime);
+  const events: RuntimeEvent[] = [];
+  await assert.rejects((async () => { for await (const event of runtime.runTurn(agentSessionId, "go", { connections })) events.push(event); })(), (error: unknown) => {
+    assert(error instanceof RuntimeFailure);
+    assert.equal(error.kind, "pre_start");
+    assert.equal(error.replaySafe, false);
+    assert.equal(error.notice, anthropicApiConnectionNotice("docs"));
+    assert.equal(error.notice, "Connection docs could not be reached or rejected its credentials; check connections.json and .env.");
+    return true;
+  });
+  assert.deepEqual(events.at(-1), { type: "connection_status", connections: [{ name: "docs", status: "failed" }, { name: "open", status: "unknown" }] });
+  assert.equal(api.calls.length, 1);
+  assert.equal(ctx.count("agent_history"), 0);
+  // A server name that is not one of the Turn's connections keeps the generic mapping, and no API text is carried.
+  await runtime.resumeSession(agentSessionId, ctx.deployment, "You are inoai.");
+  await failsWith(collect(runtime, agentSessionId, "again", connections), "uncertain");
 });
