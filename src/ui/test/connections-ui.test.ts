@@ -73,11 +73,16 @@ test("the connections state is absent, valid, invalid, or ignored", async (t) =>
     assert.deepEqual(data.connections, { state: "invalid", list: [] });
     assert.doesNotMatch(JSON.stringify(data), /leaky-command|mcp\.example|not valid JSON/);
   }
-  // A non-Claude home only checks that the file exists, even when it is invalid.
-  for (const provider of ["codex", "opencode", "anthropic-api"]) {
+  // A home whose provider ignores connections only checks that the file exists, even when it is invalid.
+  for (const provider of ["codex", "opencode", "openai-compatible", "antigravity"]) {
     assert.deepEqual((await loadUiData(await tempHome(t, provider, "{ not json"))).connections, { state: "ignored", list: [] }, provider);
     assert.deepEqual((await loadUiData(await tempHome(t, provider, undefined))).connections, { state: "absent", list: [] }, provider);
   }
+  // An anthropic-api home reads the file with its provider rules (ADR 0035 D4): stdio or a custom header is invalid.
+  assert.deepEqual((await loadUiData(await tempHome(t, "anthropic-api", connectionsText))).connections, { state: "invalid", list: [] });
+  const apiText = JSON.stringify({ version: 1, connections: { docs: { type: "http", url: literalUrl, headers: { Authorization: "Bearer ${DOCS_KEY}" }, allow: "all" } } });
+  assert.deepEqual((await loadUiData(await tempHome(t, "anthropic-api", apiText, ["name=docs status=connected"]))).connections,
+    { state: "valid", list: [{ name: "docs", type: "http", allow: "all", status: "connected" }] });
   // A home with no Session yet has an unknown provider and is read like a Claude home.
   assert.equal((await loadUiData(await tempHome(t, null, connectionsText))).connections.state, "valid");
 });
@@ -174,7 +179,7 @@ test("the block renders the absent, empty, invalid, and ignored states; an inval
     ["absent", "None", /^No connections\.json in this runtime home$/],
     ["valid", "None", /^connections\.json has no connections$/],
     ["invalid", "Invalid connections.json", /^connections\.json is invalid\. Turns fail until you fix it\. Run inoai connections validate\.$/],
-    ["ignored", "Ignored (Claude only)", /^connections\.json is ignored\. Connections work only on Claude homes in this version\.$/],
+    ["ignored", "Ignored (Claude and Anthropic API only)", /^connections\.json is ignored\. Connections work only on Claude and Anthropic API homes in this version\.$/],
   ];
   for (const [state, collapsedText, message] of cases) {
     const collapsed = client.view({ state, list: [] }, false);

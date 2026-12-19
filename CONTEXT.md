@@ -205,10 +205,11 @@ _Avoid_: active persona, session role
 **Connection**:
 An MCP server that one runtime home adds for its Agent Instance, listed by
 name in `connections.json` with a tool allow list. Its secrets are `${NAME}`
-references to the runtime home's `.env`. Claude chat Turns and Task Runs use
-it from the next Turn; Memory Reviews never do. It works only on Claude homes
-in this version
-([ADR 0032](docs/adr/0032-external-app-connections.md)). The owner's global
+references to the runtime home's `.env`. Chat Turns and Task Runs use it;
+Memory Reviews never do. It works on Claude homes, from the next Turn
+([ADR 0032](docs/adr/0032-external-app-connections.md)), and on `anthropic-api`
+homes as a public https server fixed per thread
+([ADR 0035](docs/adr/0035-connections-on-api-and-antigravity.md)). The owner's global
 MCP servers are not Connections, and neither are SQLite connections.
 _Avoid_: integration, connector, plugin
 

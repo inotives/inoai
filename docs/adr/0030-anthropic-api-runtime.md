@@ -33,6 +33,7 @@ Interview:
 - **Q2.** Anthropic only. No OpenAI, OpenAI-compatible, Bedrock, Vertex, or Foundry runtime.
 - **Q3.** Chat plus Anthropic server tools only: `web_search_20260209` and `web_fetch_20260209`. No local tools, MCP servers, skill scripts, or approval cards. Nothing runs on the owner's machine.
   - Note: [ADR 0033](0033-openai-compatible-runtime.md) supersedes Q2 and Q3 for the separate `openai-compatible` provider only. They still apply to `anthropic-api`.
+  - Note: [ADR 0035](0035-connections-on-api-and-antigravity.md) supersedes Q3 for MCP only: `anthropic-api` homes use `connections.json` through Anthropic's server-side MCP connector. There are still no local tools.
 - **Q4.** History is stored as exact API content blocks in new append-only SQLite tables.
 - **Q5.** `ANTHROPIC_API_KEY` lives only in the runtime home's `.env`.
 - **Q6.** `ANTHROPIC_API_MODEL` defaults to `claude-opus-5-5` and accepts any model ID. `ANTHROPIC_API_EFFORT` is optional: `low`, `medium`, `high`, `xhigh`, or `max`. Unset means the model's own default.
@@ -44,7 +45,7 @@ Interview:
 Plan review:
 
 - **R1.** On a home whose `AGENT_PROVIDER` is not `anthropic-api`, the three `ANTHROPIC_API_*` settings are ignored. `validate` and startup print a warning that names the setting, never its value. The home keeps working.
-- **R2.** The system prompt and tool list are frozen per Session. A later instruction change is sent as a mid-conversation system message.
+- **R2.** The system prompt and tool list are frozen per Session. A later instruction change is sent as a mid-conversation system message. ([ADR 0035](0035-connections-on-api-and-antigravity.md) also freezes each connection's `mcp_toolset` with the Session.)
 - **R3.** Task runs on `anthropic-api` use a text-only prompt line.
 - **R4.** `inoai setup` supports `anthropic-api`.
 - **R5.** An answer that cites web search results ends with a `Sources:` list.
@@ -111,6 +112,6 @@ Prompts, history, Memory sections, `SKILL.md` text, and web results go to Anthro
 ## Consequences
 
 - An owner can run an agent on pay-as-you-go API billing without a CLI install.
-- The API runtime cannot edit files, run commands, or use MCP servers. Task runs return text only.
+- The API runtime cannot edit files or run commands. Task runs return text only. It uses MCP servers only through `connections.json` and Anthropic's connector ([ADR 0035](0035-connections-on-api-and-antigravity.md)).
 - Long threads eventually need `/inoai reset`.
 - Changing `ANTHROPIC_API_MODEL` keeps existing threads. The API drops thinking blocks the new model cannot read, unbilled.

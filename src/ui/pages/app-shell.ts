@@ -919,7 +919,7 @@ const allowText = (allow) => allow === 'all' ? 'all tools' : allow.length ? allo
 // The collapsed summary: status counts such as "2 connected, 1 failed", or a file state.
 function connectionSummary(c) {
   if (c.state === 'invalid') return 'Invalid connections.json';
-  if (c.state === 'ignored') return 'Ignored (Claude only)';
+  if (c.state === 'ignored') return 'Ignored (Claude and Anthropic API only)';
   if (!c.list.length) return 'None';
   const counts = {};
   for (const x of c.list) { const label = connectionPill(x)[1]; counts[label] = (counts[label] ?? 0) + 1; }
@@ -933,7 +933,7 @@ function connectionRow(x) {
 }
 function connectionsEmpty(c) {
   if (c.state === 'invalid') return h('div', { class: 'form-error', 'data-connections-empty': 'invalid' }, 'connections.json is invalid. Turns fail until you fix it. Run inoai connections validate.');
-  if (c.state === 'ignored') return h('div', { class: 'note', style: 'margin:0', 'data-connections-empty': 'ignored' }, 'connections.json is ignored. Connections work only on Claude homes in this version.');
+  if (c.state === 'ignored') return h('div', { class: 'note', style: 'margin:0', 'data-connections-empty': 'ignored' }, 'connections.json is ignored. Connections work only on Claude and Anthropic API homes in this version.');
   return h('div', { 'data-connections-empty': c.state }, empty(c.state === 'absent' ? 'No connections.json in this runtime home' : 'connections.json has no connections'));
 }
 function redrawConnections() {

@@ -8,9 +8,13 @@ import { promisify } from "node:util";
 
 import {
   InvalidConnectionsError,
+  checkProviderRules,
+  connectionsApply,
   loadConnections,
+  loadProviderConnections,
   loadResolvedConnections,
   parseConnections,
+  resolveApiConnections,
   resolveConnections,
 } from "../../connections/connections-file.js";
 import { bootstrapRuntimeHome, resolveRuntimeHome } from "../../agent-instance/runtime-home.js";
@@ -230,10 +234,75 @@ test("connections validate and list work offline, print no values, and never ope
         return true;
       });
     }
+    // An anthropic-api home applies its provider rules (ADR 0035 D4); the same file is valid for Claude above.
+    await writeFile(home.connectionsFile, JSON.stringify(validDocument));
+    await writeFile(home.envFile, `AGENT_PROVIDER=anthropic-api\nGITHUB_TOKEN=${token}\nDOCS_API_KEY=${docsKey}\n`);
+    await assert.rejects(invoke("validate", "--connect-dir", ".inoai-connect-test"), (error: Error & { stderr: string; code: number }) => {
+      assert.equal(error.code, 1);
+      assert.match(error.stderr, /connection "github" is stdio; Anthropic API homes support only http connections/);
+      for (const value of forbidden) assert.equal(error.stderr.includes(value), false, `output leaked ${value}`);
+      return true;
+    });
+    await writeFile(home.connectionsFile, JSON.stringify({ version: 1, connections: { "kg-demo": validDocument.connections["kg-demo"] } }));
+    assert.match((await invoke("validate", "--connect-dir", ".inoai-connect-test")).stdout, /\(1 connection\)/);
     await assert.rejects(invoke("check", "--connect-dir", ".inoai-connect-test"), /Usage: inoai connections <validate\|list>/);
     await assert.rejects(execFile(process.execPath, [entrypoint, "connections", "list", "--connect-dir", ".inoai-connect-missing"], { cwd: root }), /Runtime home not found/);
 
     assert.deepEqual((await readdir(home.directory)).sort(), [".env", "agent.md", "connections.json", "skills-enabled.json"]);
     assert.deepEqual((await readdir(root)).sort(), [".inoai-connect-test"]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("Claude and anthropic-api homes use connections; other providers ignore them", () => {
+  // The UI read model keeps the opposite list (CONNECTIONS_IGNORED_PROVIDERS); both must cover every provider.
+  assert.deepEqual(["claude", "anthropic-api", "codex", "opencode", "openai-compatible", "antigravity"].map(connectionsApply),
+    [true, true, false, false, false, false]);
+});
+
+test("anthropic-api homes refuse stdio, non-https URLs, and headers other than Authorization: Bearer ${NAME}", () => {
+  const api = (connection: unknown) => () => checkProviderRules(file, parseConnections(file, withConnection(connection)), "anthropic-api");
+  rejects(api({ type: "stdio", command: "node" }), /connection "app" is stdio; Anthropic API homes support only http connections/);
+  rejects(api({ type: "http", url: "http://sentinel-url.example/mcp" }), /connection "app" url must be written starting with https:\/\/ on Anthropic API homes/);
+  rejects(api({ type: "http", url: "${DOCS_API_KEY}" }), /url must be written starting with https:\/\//);
+  rejects(api({ type: "http", url: "https://x.example/mcp", headers: { Authorization: "Bearer ${A}", authorization: "Bearer ${B}" } }), /only one Authorization header/);
+  rejects(api({ type: "http", url: "https://x.example/mcp", headers: { "X-Api": "${DOCS_API_KEY}" } }), /headers may hold only Authorization on Anthropic API homes/);
+  rejects(api({ type: "http", url: "https://x.example/mcp", headers: { Authorization: "Basic ${DOCS_API_KEY}" } }), /headers Authorization must be "Bearer \$\{NAME\}"/);
+  rejects(api({ type: "http", url: "https://x.example/mcp", headers: { Authorization: "Bearer ${A}${B}" } }), /headers Authorization must be/);
+  // The header name matches in any letter case, and the rules leave other providers alone.
+  assert.equal(api({ type: "http", url: "HTTPS://x.example/mcp", headers: { AUTHORIZATION: "Bearer ${DOCS_API_KEY}" } })().length, 1);
+  assert.equal(checkProviderRules(file, parseConnections(file, JSON.stringify(validDocument)), "claude").length, 2);
+});
+
+test("anthropic-api resolution gives the filled-in URL, the bearer token, and the allow list", () => {
+  const connections = parseConnections(file, JSON.stringify({ version: 1, connections: {
+    docs: { type: "http", url: "https://sentinel-url.example/${DOCS_API_KEY}/mcp", headers: { authorization: "Bearer ${DOCS_API_KEY}" }, allow: ["search", "search"] },
+    open: { type: "http", url: "https://open.example/mcp" },
+    every: { type: "http", url: "https://every.example/mcp", allow: "all" },
+  } }));
+  assert.deepEqual(resolveApiConnections(file, connections, env), {
+    docs: { url: `https://sentinel-url.example/${docsKey}/mcp`, authorizationToken: docsKey, allow: ["search"] },
+    open: { url: "https://open.example/mcp", allow: [] },
+    every: { url: "https://every.example/mcp", allow: "all" },
+  });
+  // The shared reference rules still apply.
+  rejects(() => resolveApiConnections(file, parseConnections(file, withConnection({ type: "http", url: "https://x.example/mcp",
+    headers: { Authorization: "Bearer ${MISSING}" } })), env), /refers to MISSING, which is missing or empty in \.env/);
+  rejects(() => resolveApiConnections(file, parseConnections(file, withConnection({ type: "http", url: "https://x.example/mcp",
+    headers: { Authorization: "Bearer ${ANTHROPIC_API_KEY}" } })), { ANTHROPIC_API_KEY: "sk-ant-x" }), /an inoai key that cannot be shared/);
+});
+
+test("the provider loader returns each provider's shape and no turn for an empty file", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inoai-connections-provider-"));
+  const home = { connectionsFile: join(root, "connections.json"), envFile: join(root, ".env") };
+  try {
+    await writeFile(home.envFile, `GITHUB_TOKEN=${token}\nDOCS_API_KEY=${docsKey}\n`);
+    assert.deepEqual(await loadProviderConnections(home, "anthropic-api"), { connections: [] });
+    await writeFile(home.connectionsFile, JSON.stringify(validDocument));
+    const claude = await loadProviderConnections(home, "claude");
+    assert.deepEqual(Object.keys((claude.turn as { mcpServers: object }).mcpServers), ["github", "kg-demo"]);
+    await assert.rejects(loadProviderConnections(home, "anthropic-api"), /is stdio/);
+    await writeFile(home.connectionsFile, JSON.stringify({ version: 1, connections: { "kg-demo": validDocument.connections["kg-demo"] } }));
+    assert.deepEqual((await loadProviderConnections(home, "anthropic-api")).turn,
+      { apiServers: { "kg-demo": { url: "https://sentinel-url.example/mcp", authorizationToken: docsKey, allow: "all" } } });
   } finally { await rm(root, { recursive: true, force: true }); }
 });

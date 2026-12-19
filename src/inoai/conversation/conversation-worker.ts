@@ -24,7 +24,7 @@ const uncertainNotice = "I can't confirm whether that turn completed. I won't re
 export const toolDenialNote = "Some tool actions were not run (refused, rejected, or expired). The answer was written without them.";
 // Fixed texts archived as agent Messages; Memory Reviews exclude them from the reviewed transcript.
 export const fixedTurnNotices: readonly string[] = [failureNotice, uncertainNotice, toolDenialNote];
-const providerNoticeKinds = new Set<RuntimeFailureKind>(["authentication", "usage", "session_missing", "context_exhausted", "history_unreadable"]);
+const providerNoticeKinds = new Set<RuntimeFailureKind>(["authentication", "usage", "session_missing", "context_exhausted", "history_unreadable", "connections_changed"]);
 // A fixed map keeps an arbitrary stored provider value out of the notice text.
 const providerNames: Record<string, string> = { codex: "a Codex", claude: "a Claude", opencode: "an OpenCode", "anthropic-api": "an Anthropic API", "openai-compatible": "an OpenAI-compatible API", antigravity: "an Antigravity" };
 
@@ -217,7 +217,8 @@ export class ConversationWorker {
       }
       // The role is read once here, so a switch during this Turn applies only from the next Turn.
       const role = await prepareTurnRole(this.database, this.home.rolesDirectory, session.id);
-      // Connections are read once here too, so a file change applies from the next Turn. Only Claude homes use them.
+      // Connections are read once here too, so a file change applies from the next Turn. Claude and anthropic-api homes
+      // use them; anthropic-api freezes each thread's connections on its first Turn (ADR 0035 D5).
       const connections = await prepareTurnConnections(this.home, this.agentProvider);
       const agentSessionId = session.agent_session_id.startsWith("pending:")
         ? await startAgentSession(this.database, this.runtime, session.id, this.home, role.block)
@@ -261,7 +262,7 @@ export class ConversationWorker {
       }
       if (outcome.state === "completed") {
         const extracted = extractTaskBlock(outcome.answer ?? "");
-        const connectionNote = connectionFailureNote(connectionReport);
+        const connectionNote = connectionFailureNote(connectionReport, this.agentProvider);
         // The denial note is its own Message after the answer, so its order is fixed and Memory Review can skip it.
         const denialNote = outcome.toolDenials ? [toolDenialNote] : [];
         if (extracted.found) {
@@ -317,7 +318,7 @@ export class ConversationWorker {
     } finally {
       if (indicator) clearInterval(indicator);
       this.activeAgentSessionIds.delete(message.id);
-      if (startedConnections) await recordConnectionStatuses(this.database, message.session_id, message.id, startedConnections, connectionReport, "conversation-worker");
+      if (startedConnections) await recordConnectionStatuses(this.database, message.session_id, message.id, startedConnections, connectionReport, "conversation-worker", this.agentProvider);
     }
   }
 

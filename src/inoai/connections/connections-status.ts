@@ -1,5 +1,5 @@
 import { lstat } from "node:fs/promises";
-import { InvalidConnectionsError, loadConnections } from "./connections-file.js";
+import { InvalidConnectionsError, connectionsApply, loadConnectionsFor } from "./connections-file.js";
 
 const shownLimit = 20;
 const knownStatuses = new Set(["connected", "failed", "needs_auth", "unknown"]);
@@ -8,16 +8,17 @@ export type ConnectionStatusStore = { latestConnectionStatuses?(names: string[])
 
 /**
  * The `/inoai status` connections line. It reads only connection names from `connections.json`, never `.env`, and
- * never fills in references. Each name shows the status from its newest `connection_status` event.
+ * never fills in references. Each name shows the status from its newest `connection_status` event. The provider's own
+ * rules (ADR 0035 D4) count as schema errors here, so they show as invalid.
  */
 export async function connectionsStatusLine(store: ConnectionStatusStore, connectionsFile: string, provider: string): Promise<string> {
-  if (provider !== "claude") {
+  if (!connectionsApply(provider)) {
     const present = await lstat(connectionsFile).then(() => true, () => false);
-    return present ? "Connections: ignored (Claude only)" : "Connections: none";
+    return present ? "Connections: ignored (Claude and Anthropic API only)" : "Connections: none";
   }
   let names: string[];
   try {
-    names = (await loadConnections(connectionsFile)).map((connection) => connection.name);
+    names = (await loadConnectionsFor(connectionsFile, provider)).map((connection) => connection.name);
   } catch (error) {
     if (!(error instanceof InvalidConnectionsError)) throw error;
     return "Connections: invalid (run inoai connections validate)";

@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { inspectRuntimeHomeLock, type RuntimeHome } from "../../inoai/agent-instance/runtime-home.js";
-import { loadConnections, type ConnectionAllow } from "../../inoai/connections/connections-file.js";
+import { loadConnectionsFor, type ConnectionAllow } from "../../inoai/connections/connections-file.js";
 import { latestConnectionStatuses } from "../../inoai/connectors/persistence/sqlite/legacy-database.js";
 import { InvalidRoleError, listRoles, loadRole } from "../../inoai/roles/role-file.js";
 import { validateEnabledSkills, type EnabledSkillsDocument } from "../../inoai/skills/skill-manifest.js";
@@ -35,7 +35,7 @@ export type UiConnectionStatus = "connected" | "failed" | "needs_auth" | "unknow
 export type UiConnection = { name: string; type: "stdio" | "http"; allow: ConnectionAllow; status: UiConnectionStatus };
 /**
  * `state` is `absent` (no connections.json), `valid`, `invalid` (no list and no error text), or `ignored`
- * (a file on a non-Claude home, which is never parsed).
+ * (a file on a home whose provider ignores connections, which is never parsed).
  */
 export type UiConnections = { state: "absent" | "valid" | "invalid" | "ignored"; list: UiConnection[] };
 type UiMemory = { id: number; origin: string; state: string; body: string; review: { id: number; state: string; recap: string | null } | null; createdAt: string; updatedAt: string };
@@ -419,22 +419,26 @@ async function readRoleList(rolesDirectory: string): Promise<UiRole[]> {
   return Promise.all(entries.map((entry) => entry.valid ? readUiRole(rolesDirectory, entry.id) : invalidRole(entry.id, entry.reason ?? "invalid role")));
 }
 
-const NON_CLAUDE_PROVIDERS = new Set(["codex", "opencode", "anthropic-api", "openai-compatible", "antigravity"]);
+// Providers that ignore connections.json (ADR 0032, ADR 0035): every known provider not in `connectionProviders`
+// (connections-file.ts). Keep the two lists in step. A provider not listed here, including a home with no Session yet
+// ("unknown"), is read with its own rules.
+const CONNECTIONS_IGNORED_PROVIDERS = new Set(["codex", "opencode", "openai-compatible", "antigravity"]);
 const CONNECTION_STATUSES = new Set(["connected", "failed", "needs_auth", "unknown"]);
 
 /**
  * Reads `connections.json` with the schema-only loader. It never reads `.env` and never fills in references.
  * It copies only name, type, and allow, and adds the newest `connection_status` value per name.
- * A non-Claude home only checks that the file exists. The provider comes from the newest Session, because the UI
- * cannot read `.env`; a home with no Session yet ("unknown") is read like a Claude home.
+ * A home whose provider ignores connections only checks that the file exists. An anthropic-api home also applies its
+ * provider rules (ADR 0035 D4), so a stdio connection shows as invalid. The provider comes from the newest Session,
+ * because the UI cannot read `.env`; a home with no Session yet ("unknown") is read like a Claude home.
  */
 export async function readUiConnections(database: DatabaseSync, connectionsFile: string, provider: string): Promise<UiConnections> {
   const present = await lstat(connectionsFile).then(() => true, (error: NodeJS.ErrnoException) => error.code !== "ENOENT");
   if (!present) return { state: "absent", list: [] };
-  if (NON_CLAUDE_PROVIDERS.has(provider)) return { state: "ignored", list: [] };
+  if (CONNECTIONS_IGNORED_PROVIDERS.has(provider)) return { state: "ignored", list: [] };
   let connections;
   try {
-    connections = await loadConnections(connectionsFile);
+    connections = await loadConnectionsFor(connectionsFile, provider);
   } catch {
     return { state: "invalid", list: [] };
   }

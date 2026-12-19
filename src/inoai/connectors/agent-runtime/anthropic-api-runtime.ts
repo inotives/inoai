@@ -3,13 +3,16 @@ import { randomUUID } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import { APIConnectionError, APIError, APIUserAbortError } from "@anthropic-ai/sdk";
 import type {
-  BetaContentBlock, BetaContentBlockParam, BetaMessage, BetaMessageParam, BetaTextBlockParam, BetaToolUnion, BetaUsage,
-  BetaWebFetchTool20260209, BetaWebSearchTool20260209, MessageCreateParamsBase,
+  BetaContentBlock, BetaContentBlockParam, BetaMCPToolset, BetaMessage, BetaMessageParam, BetaRequestMCPServerURLDefinition,
+  BetaTextBlockParam, BetaToolUnion, BetaUsage, BetaWebFetchTool20260209, BetaWebSearchTool20260209, MessageCreateParamsBase,
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 
 import type { AnthropicApiEffort } from "../../agent-instance/config.js";
 import { RuntimeFailure, reviewInstructions } from "../../agent-runtime/ports.js";
-import type { AgentHistoryEntry, AgentHistoryRow, AgentHistorySession, AgentHistoryStore, AgentRuntime, ReviewOptions, RuntimeEvent } from "../../agent-runtime/ports.js";
+import type {
+  AgentHistoryEntry, AgentHistoryRow, AgentHistorySession, AgentHistoryStore, AgentRuntime, ApiConnectionServer, ConnectionStatus,
+  ReviewOptions, RuntimeEvent, TurnOptions,
+} from "../../agent-runtime/ports.js";
 
 /** Resolves an Agent Session ID to its inoai `sessions.id`, or `undefined` when no active Session owns it. */
 export type AgentSessionResolver = (agentSessionId: string) => Promise<number | undefined>;
@@ -43,16 +46,36 @@ export const anthropicApiAuthenticationNotice = "The Anthropic API key was rejec
 export const anthropicApiRefusalNotice = "The model declined this request, so this reply was not saved to the conversation. You can rephrase it and try again.";
 /** Fixed answer when the reply hit the output limit. Never carries API text; excluded from Memory Review. */
 export const anthropicApiMaxTokensNotice = "The reply was too long to finish, so it was not saved to the conversation. Ask for a shorter answer or split the request.";
+/** Fixed notice when the API could not use a connection's server (ADR 0035 D8). Names only the connection. */
+export function anthropicApiConnectionNotice(name: string): string {
+  return `Connection ${name} could not be reached or rejected its credentials; check connections.json and .env.`;
+}
+// The API's 400 for an MCP server it could not use, as the IP-0013 live check saw it:
+// "mcp_servers[0] 'bad': Connection error while communicating with MCP server. ..."
+const mcpServerErrorPattern = /^mcp_servers\[\d+\] '([a-z0-9][a-z0-9_-]{0,31})':/;
 
 // Models that accept server-side refusal fallbacks (`fallbacks: "default"`). Other models get neither the beta nor the param.
 const fallbackModels = new Set(["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"]);
 const fallbackBeta = "server-side-fallback-2026-07-01";
+// Anthropic's server-side MCP connector (ADR 0035). This version records each server's tool list as an
+// `mcp_tool_listing` block, so replaying it keeps a thread's tools stable when a server changes its own.
+export const anthropicApiMcpBeta = "mcp-client-2026-09-15";
 
 /** The pinned server tools, in a fixed order so the frozen prefix is deterministic. No local tools exist. */
 export const anthropicApiTools: BetaToolUnion[] = [
   { type: "web_search_20260209", name: "web_search", allowed_callers: ["direct"], max_uses: 5 } satisfies BetaWebSearchTool20260209,
   { type: "web_fetch_20260209", name: "web_fetch", allowed_callers: ["direct"], max_uses: 5, max_content_tokens: 20_000 } satisfies BetaWebFetchTool20260209,
 ];
+
+/**
+ * One `mcp_toolset` per connection (ADR 0035 D3): no config for `"all"`, otherwise every tool disabled by default and each
+ * listed tool enabled. It holds no URL or token, so it can be frozen with the Session.
+ */
+export function connectionToolset(name: string, allow: ApiConnectionServer["allow"]): BetaMCPToolset {
+  if (allow === "all") return { type: "mcp_toolset", mcp_server_name: name };
+  return { type: "mcp_toolset", mcp_server_name: name, default_config: { enabled: false },
+    ...(allow.length ? { configs: Object.fromEntries(allow.map((tool) => [tool, { enabled: true }])) } : {}) };
+}
 
 /**
  * Agent Runtime for the Anthropic Messages API. Each Agent Session's history lives in the injected `AgentHistoryStore`
@@ -110,19 +133,43 @@ export class AnthropicApiRuntime implements AgentRuntime {
     this.sessions.set(sessionId, { projectPath, instructions });
   }
 
-  async *runTurn(sessionId: string, prompt: string): AsyncGenerator<RuntimeEvent> {
+  async *runTurn(sessionId: string, prompt: string, options: TurnOptions = {}): AsyncGenerator<RuntimeEvent> {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error("Agent Session must be started or resumed first");
     if (this.active.has(sessionId)) throw new Error("Agent Session has an active turn");
     if (this.closed) throw new RuntimeFailure("pre_start", true);
     const turn: ActiveTurn = { controller: new AbortController(), produced: false, cancelled: false, timedOut: false };
     this.active.set(sessionId, turn);
+    // Only the API shape is read; a Claude-shaped value (never sent to this runtime) means no connections.
+    const servers = options.connections && "apiServers" in options.connections ? options.connections.apiServers : {};
     try {
-      const { inoaiSessionId, system, tools, messages, entries } = await this.prepare(sessionId, session.instructions, prompt);
+      const { inoaiSessionId, system, tools, messages, entries } = await this.prepare(sessionId, session.instructions, prompt, servers);
+      // ADR 0035 D5: the thread's connections are the toolsets frozen on its first Turn. Each needs its server in the
+      // current file; `mcp_servers` (URL and token) is built per request and never stored.
+      const frozen = tools.flatMap((tool) => tool.type === "mcp_toolset" ? [tool.mcp_server_name] : []);
+      if (frozen.some((name) => !Object.hasOwn(servers, name))) throw new RuntimeFailure("connections_changed");
+      const mcpServers: BetaRequestMCPServerURLDefinition[] = frozen.map((name) => {
+        const { url, authorizationToken } = servers[name]!;
+        return { type: "url", name, url, ...(authorizationToken !== undefined ? { authorization_token: authorizationToken } : {}) };
+      });
+      const betas = [...(fallbackModels.has(this.model) ? [fallbackBeta] : []), ...(frozen.length ? [anthropicApiMcpBeta] : [])];
+      // Until a reply shows a connection in use, its status is unknown (D6); the final report replaces this one. A Turn
+      // with connections always reports, even an empty list, so a thread frozen without them records no status.
+      if (options.connections) yield { type: "connection_status", connections: frozen.map((name) => ({ name, status: "unknown" as const })) };
       for (let continuations = 0; ; continuations++) {
-        const message = yield* this.request(turn, { model: this.model, max_tokens: this.maxTokens, system, tools, messages: replayable(messages),
+        let message: BetaMessage;
+        try {
+          message = yield* this.request(turn, { model: this.model, max_tokens: this.maxTokens, system, tools, messages: replayable(messages),
           thinking: { type: "adaptive" }, ...(this.effort ? { output_config: { effort: this.effort } } : {}), cache_control: { type: "ephemeral" },
-          ...(fallbackModels.has(this.model) ? { betas: [fallbackBeta], fallbacks: "default" as const } : {}) });
+          ...(betas.length ? { betas } : {}), ...(fallbackModels.has(this.model) ? { fallbacks: "default" as const } : {}),
+          ...(mcpServers.length ? { mcp_servers: mcpServers } : {}) }, frozen);
+        } catch (error) {
+          // D8: the API refused the request because it could not use a connection's server. Report it as failed.
+          if (error instanceof ConnectionFailure) {
+            yield { type: "connection_status", connections: frozen.map((name) => ({ name, status: name === error.connection ? "failed" as const : "unknown" as const })) };
+          }
+          throw error;
+        }
         const usage = usageEvent(message.usage);
         if (usage) yield usage;
         // Thinking and server-tool blocks are kept unchanged so the next request can replay them.
@@ -134,6 +181,7 @@ export class AnthropicApiRuntime implements AgentRuntime {
         const notice = message.stop_reason === "refusal" ? anthropicApiRefusalNotice : message.stop_reason === "max_tokens" ? anthropicApiMaxTokensNotice : undefined;
         if (notice) {
           if (turn.cancelled) throw new RuntimeFailure("cancelled");
+          if (frozen.length) yield { type: "connection_status", connections: connectionStatuses(frozen, entries) };
           yield { type: "answer", text: notice };
           return;
         }
@@ -149,6 +197,7 @@ export class AnthropicApiRuntime implements AgentRuntime {
       } catch {
         throw new RuntimeFailure("uncertain");
       }
+      if (frozen.length) yield { type: "connection_status", connections: connectionStatuses(frozen, entries) };
       yield { type: "answer", text: answer };
     } finally {
       this.active.delete(sessionId);
@@ -177,7 +226,7 @@ export class AnthropicApiRuntime implements AgentRuntime {
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const events = this.request(turn, { model: this.model, max_tokens: Math.min(this.maxTokens, anthropicApiReviewMaxTokens),
-        system: reviewInstructions, messages: [{ role: "user", content: textContent(prompt) }] }, this.reviewIdleTimeoutMs);
+        system: reviewInstructions, messages: [{ role: "user", content: textContent(prompt) }] }, [], this.reviewIdleTimeoutMs);
       let next = await events.next();
       while (!next.done) next = await events.next();
       const message = next.value;
@@ -198,7 +247,7 @@ export class AnthropicApiRuntime implements AgentRuntime {
   // Reads the frozen prefix and stored history, and builds this Turn's new rows. Nothing has been sent yet, so a
   // store failure is a replay-safe pre-start failure. A stored value that cannot be parsed would fail every retry the
   // same way, so it is `history_unreadable` and never replayed.
-  private async prepare(agentSessionId: string, instructions: string, prompt: string) {
+  private async prepare(agentSessionId: string, instructions: string, prompt: string, servers: Readonly<Record<string, ApiConnectionServer>>) {
     let inoaiSessionId: number | undefined;
     try {
       inoaiSessionId = await this.resolveSessionId(agentSessionId);
@@ -209,8 +258,10 @@ export class AnthropicApiRuntime implements AgentRuntime {
     let frozen: AgentHistorySession;
     let rows: AgentHistoryRow[];
     try {
+      // A new Session freezes its connection toolsets after the server tools (ADR 0035 D5); an existing one keeps its own.
+      const toolsets = Object.entries(servers).map(([name, server]) => connectionToolset(name, server.allow));
       frozen = await this.history.readOrCreateHistorySession(inoaiSessionId, agentSessionId,
-        { systemJson: JSON.stringify(instructions), toolsJson: JSON.stringify(anthropicApiTools), model: this.model }, actor);
+        { systemJson: JSON.stringify(instructions), toolsJson: JSON.stringify([...anthropicApiTools, ...toolsets]), model: this.model }, actor);
       rows = await this.history.listHistory(inoaiSessionId, agentSessionId);
     } catch {
       throw new RuntimeFailure("pre_start", true);
@@ -232,7 +283,7 @@ export class AnthropicApiRuntime implements AgentRuntime {
     }
   }
 
-  private async *request(turn: ActiveTurn, params: MessageCreateParamsBase, idleTimeoutMs = this.idleTimeoutMs): AsyncGenerator<RuntimeEvent, BetaMessage> {
+  private async *request(turn: ActiveTurn, params: MessageCreateParamsBase, connections: readonly string[] = [], idleTimeoutMs = this.idleTimeoutMs): AsyncGenerator<RuntimeEvent, BetaMessage> {
     if (turn.cancelled) throw new RuntimeFailure("cancelled");
     const idle = setTimeout(() => {
       turn.timedOut = true;
@@ -247,15 +298,27 @@ export class AnthropicApiRuntime implements AgentRuntime {
       }
       return await stream.finalMessage();
     } catch (error) {
-      throw failure(turn, error);
+      throw failure(turn, error, connections);
     } finally {
       clearTimeout(idle);
     }
   }
 }
 
-// Maps an SDK error to a fixed failure kind. SDK messages and response bodies are never carried forward.
-function failure(turn: ActiveTurn, error: unknown): RuntimeFailure {
+/**
+ * A request the API refused before streaming because it could not use one connection's server (ADR 0035 D8). Nothing
+ * ran, so it is a `pre_start` failure, but not replay-safe: the same server would fail again. It carries the fixed
+ * notice naming the connection, and it does not drop the worker to global FIFO as `uncertain` would.
+ */
+class ConnectionFailure extends RuntimeFailure {
+  constructor(readonly connection: string) {
+    super("pre_start", false, anthropicApiConnectionNotice(connection));
+  }
+}
+
+// Maps an SDK error to a fixed failure kind. SDK messages and response bodies are never carried forward; only a
+// connection name that matches one of this Turn's connections is read from an MCP server error.
+function failure(turn: ActiveTurn, error: unknown, connections: readonly string[] = []): RuntimeFailure {
   if (error instanceof RuntimeFailure) return error;
   if (turn.cancelled) return new RuntimeFailure("cancelled");
   if (turn.timedOut) return new RuntimeFailure("timed_out");
@@ -267,6 +330,8 @@ function failure(turn: ActiveTurn, error: unknown): RuntimeFailure {
   if (error.status === 401 || error.status === 403) return new RuntimeFailure("authentication");
   if (error.status === 429 || error.type === "billing_error") return new RuntimeFailure("usage");
   if (error.status === 400 && /prompt is too long/i.test(error.apiMessage ?? "")) return new RuntimeFailure("context_exhausted");
+  const server = error.status === 400 ? mcpServerErrorPattern.exec(error.apiMessage ?? "")?.[1] : undefined;
+  if (server !== undefined && connections.includes(server)) return new ConnectionFailure(server);
   if (error.status >= 500) return new RuntimeFailure("pre_start", true);
   return new RuntimeFailure("uncertain");
 }
@@ -292,7 +357,7 @@ function sourcesList(blocks: BetaContentBlock[]): string {
 
 // Rows are stored raw; this filter runs on replay. In each run of consecutive assistant messages (one Turn, possibly
 // split by pause_turn) that holds a `fallback` block, the API requires leaving out the thinking, redacted_thinking,
-// tool_use, and unmatched server_tool_use blocks before the final `fallback` block. The `fallback` block stays in place.
+// tool_use, and unmatched server_tool_use and mcp_tool_use blocks before the final `fallback` block. The `fallback` block stays in place.
 function replayable(messages: BetaMessageParam[]): BetaMessageParam[] {
   const result: BetaMessageParam[] = [];
   for (let start = 0; start < messages.length;) {
@@ -316,11 +381,29 @@ function replayable(messages: BetaMessageParam[]): BetaMessageParam[] {
       }
       const kept = content.filter((block, position) => (index === lastMessage && position >= lastBlock) || !(
         block.type === "thinking" || block.type === "redacted_thinking" || block.type === "tool_use"
-        || (block.type === "server_tool_use" && !resultIds.has(block.id))));
+        || ((block.type === "server_tool_use" || block.type === "mcp_tool_use") && !resultIds.has(block.id))));
       if (kept.length) result.push({ ...message, content: kept } as BetaMessageParam);
     });
   }
   return result;
+}
+
+// ADR 0035 D6: a connection is `connected` when this Turn's replies hold its tool listing or a successful tool result,
+// otherwise `unknown`. Only the frozen names are reported, in frozen order.
+function connectionStatuses(frozen: string[], entries: AgentHistoryEntry[]): { name: string; status: ConnectionStatus }[] {
+  const seen = new Set<string>();
+  const servers = new Map<string, string>();
+  const blocks = entries.filter((entry) => entry.role === "assistant").flatMap((entry) => JSON.parse(entry.contentJson) as BetaContentBlock[]);
+  for (const block of blocks) {
+    if (block.type === "mcp_tool_listing") seen.add(block.mcp_server_name);
+    else if (block.type === "mcp_tool_use") servers.set(block.id, block.server_name);
+  }
+  for (const block of blocks) {
+    if (block.type !== "mcp_tool_result" || block.is_error) continue;
+    const server = servers.get(block.tool_use_id);
+    if (server !== undefined) seen.add(server);
+  }
+  return frozen.map((name) => ({ name, status: seen.has(name) ? "connected" : "unknown" }));
 }
 
 function lastIndex<T>(items: T[], match: (item: T) => boolean): number {

@@ -1,5 +1,6 @@
 import { lstat, readFile } from "node:fs/promises";
 import { parseEnvText } from "../agent-instance/config.js";
+import type { ApiConnectionServer, TurnConnections } from "../agent-runtime/ports.js";
 import { secretLike } from "../conversation/prompt-context.js";
 
 export const connectionNamePattern = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -13,6 +14,13 @@ const referencePattern = /\$\{([^}]*)\}/g;
 const referenceMarker = "\u0000";
 
 export type ConnectionAllow = string[] | "all";
+
+/** Providers whose homes use `connections.json` (ADR 0032, ADR 0035). Every other provider ignores the file. */
+export const connectionProviders: ReadonlySet<string> = new Set(["claude", "anthropic-api"]);
+
+export function connectionsApply(provider: string): boolean {
+  return connectionProviders.has(provider);
+}
 
 export type StdioConnection = {
   name: string;
@@ -156,6 +164,37 @@ export async function loadConnections(file: string): Promise<Connection[]> {
   return parseConnections(file, text);
 }
 
+// An anthropic-api header value: exactly `Bearer ${NAME}`, which becomes the server's `authorization_token`.
+const apiAuthorizationValue = /^Bearer \$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
+
+/**
+ * Checks the rules a provider adds to the schema (ADR 0035 D4). Anthropic's server-side MCP connector reaches only
+ * public https servers and takes only a bearer token, so an anthropic-api home refuses `stdio` connections, a `url`
+ * that is not `https:`, and any header other than `Authorization: Bearer ${NAME}`. Other providers add no rules.
+ * Reasons name the connection and the rule, never a value.
+ */
+export function checkProviderRules(file: string, connections: Connection[], provider: string): Connection[] {
+  if (provider !== "anthropic-api") return connections;
+  for (const connection of connections) {
+    const where = `connection "${connection.name}"`;
+    if (connection.type === "stdio") throw new InvalidConnectionsError(file, `${where} is stdio; Anthropic API homes support only http connections`);
+    // Checked on the text as written, so the scheme can never come from a .env value.
+    if (!/^https:\/\//i.test(connection.url)) throw new InvalidConnectionsError(file, `${where} url must be written starting with https:// on Anthropic API homes`);
+    const headers = Object.entries(connection.headers ?? {});
+    if (headers.length > 1) throw new InvalidConnectionsError(file, `${where} headers may hold only one Authorization header on Anthropic API homes`);
+    for (const [key, value] of headers) {
+      if (key.toLowerCase() !== "authorization") throw new InvalidConnectionsError(file, `${where} headers may hold only Authorization on Anthropic API homes`);
+      if (!apiAuthorizationValue.test(value)) throw new InvalidConnectionsError(file, `${where} headers Authorization must be "Bearer \${NAME}" on Anthropic API homes`);
+    }
+  }
+  return connections;
+}
+
+/** `loadConnections` plus the provider's own rules. It never reads `.env`. */
+export async function loadConnectionsFor(file: string, provider: string): Promise<Connection[]> {
+  return checkProviderRules(file, await loadConnections(file), provider);
+}
+
 /** Reads `.env` values. An absent file has no values. Callers must never print the values. */
 export async function readEnvValues(envFile: string): Promise<Record<string, string>> {
   try {
@@ -256,19 +295,54 @@ export async function loadResolvedConnections(home: { connectionsFile: string; e
   return { connections, ...resolveConnections(home.connectionsFile, connections, await readEnvValues(home.envFile)) };
 }
 
+/**
+ * Fills in references for an anthropic-api home (ADR 0035). Each connection becomes a server for Anthropic's MCP
+ * connector: the filled-in URL, the token from its `Authorization: Bearer ${NAME}` header, and its allow list. Call
+ * `checkProviderRules` first. The result holds secret values: never log, store, or print it.
+ */
+export function resolveApiConnections(file: string, connections: Connection[], env: Record<string, string>): Record<string, ApiConnectionServer> {
+  const servers: Record<string, ApiConnectionServer> = {};
+  for (const connection of checkProviderRules(file, connections, "anthropic-api")) {
+    if (connection.type !== "http") continue;
+    const resolved = resolveConnections(file, [connection], env).mcpServers[connection.name] as Extract<ClaudeMcpServer, { type: "http" }>;
+    const header = Object.entries(resolved.headers ?? {}).find(([key]) => key.toLowerCase() === "authorization")?.[1];
+    const server: ApiConnectionServer = { url: resolved.url, allow: connection.allow === "all" ? "all" : [...connection.allow] };
+    if (header !== undefined) server.authorizationToken = header.slice("Bearer ".length);
+    servers[connection.name] = server;
+  }
+  return servers;
+}
+
+/**
+ * Loads and fully checks a home's connections for its provider. `turn` is undefined when the file has no connections
+ * or the provider does not use them. Throws `InvalidConnectionsError` when the file cannot be used.
+ */
+export async function loadProviderConnections(home: { connectionsFile: string; envFile: string }, provider: string): Promise<{ connections: Connection[]; turn?: TurnConnections }> {
+  if (provider === "anthropic-api") {
+    const connections = await loadConnectionsFor(home.connectionsFile, provider);
+    if (connections.length === 0) return { connections };
+    return { connections, turn: { apiServers: resolveApiConnections(home.connectionsFile, connections, await readEnvValues(home.envFile)) } };
+  }
+  const { connections, mcpServers, allowedTools } = await loadResolvedConnections(home);
+  return connections.length ? { connections, turn: { mcpServers, allowedTools } } : { connections };
+}
+
 export function summarizeConnections(connections: Connection[]): ConnectionSummary[] {
   return connections.map(({ name, type, allow }) => ({ name, type, allow: allow === "all" ? "all" : [...allow] }));
 }
 
 /**
  * The offline check behind `inoai connections validate|list`. It reads only `connections.json` and `.env`, never SQLite.
+ * It applies the rules of the home's `AGENT_PROVIDER` (ADR 0035 D4).
  * The result holds names, types, allow lists, and warnings only.
  */
 export async function inspectConnections(home: { directory: string; connectionsFile: string; envFile: string }): Promise<{ present: boolean; connections: ConnectionSummary[]; warnings: string[] }> {
   const folder = await lstat(home.directory).catch(() => undefined);
   if (!folder?.isDirectory()) throw new Error(`Runtime home not found: ${home.directory}`);
   const present = await lstat(home.connectionsFile).then(() => true, () => false);
-  const { connections } = await loadResolvedConnections(home);
+  // The rules of the home's provider apply; a provider that ignores the file is still checked with the Claude rules.
+  const provider = (await readEnvValues(home.envFile)).AGENT_PROVIDER?.trim() ?? "";
+  const { connections } = await loadProviderConnections(home, provider === "anthropic-api" ? provider : "claude");
   const warnings = connections.flatMap(({ name, allow }) =>
     allow === "all" ? [`connection "${name}" allows all of its tools; prefer a list of tool names`]
       : allow.length === 0 ? [`connection "${name}" allows no tools; its tool calls will be denied`] : []);

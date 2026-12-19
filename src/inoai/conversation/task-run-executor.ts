@@ -131,7 +131,7 @@ export class TaskRunExecutor {
       conversationId ??= await this.openTaskThread(task, runId);
       // The run uses the role equipped when it starts; a later switch applies from the next run.
       const role = await prepareTurnRole(this.store, this.home.rolesDirectory, session.id);
-      // Connections are read once per run, like the role. Only Claude homes use them.
+      // Connections are read once per run, like the role. Claude and anthropic-api homes use them (ADR 0035).
       const connections = await prepareTurnConnections(this.home, this.agentProvider);
       active.sessionId = session.agent_session_id.startsWith("pending:")
         ? await startAgentSession(this.store, this.runtime, session.id, this.home, role.block)
@@ -172,13 +172,13 @@ export class TaskRunExecutor {
         }
       } finally {
         await recordUsage(this.store, session.id, null, usage);
-        if (connections) await recordConnectionStatuses(this.store, session.id, null, connections, connectionReport, "task-runtime");
+        if (connections) await recordConnectionStatuses(this.store, session.id, null, connections, connectionReport, "task-runtime", this.agentProvider);
       }
       if (active.cancelled) return;
       if (answer === undefined) throw new TaskRunError("Task Run returned no answer");
       const endedAt = this.now();
       const files = await writeTaskRunResult(this.home.directory, task, { id: runId, startedAt: active.startedAt },
-        { state: "completed", endedAt, answer, connectionNote: connectionFailureNote(connectionReport) });
+        { state: "completed", endedAt, answer, connectionNote: connectionFailureNote(connectionReport, this.agentProvider) });
       const paths = [...files, `${relativeOutput}/result.md`].sort();
       await this.store.completeTaskRun(runId, cursor, paths, endedAt, "task-runtime");
       ended = true;
@@ -224,14 +224,16 @@ export class TaskRunExecutor {
         }
         return;
       }
-      if (error instanceof RuntimeFailure && error.kind === "history_unreadable") {
-        // The stored history cannot be read; only a session reset fixes it. The schedule stays, as for other failures.
-        if (!active.cancelled && await this.store.failTaskRun(runId, "Runtime history_unreadable; replay_safe=false", endedAt, "task-runtime")) {
+      if (error instanceof RuntimeFailure && (error.kind === "history_unreadable" || error.kind === "connections_changed")) {
+        // The stored history cannot be read, or the connections frozen with the session left connections.json (ADR 0035
+        // D5); only a session reset fixes either. The schedule stays, as for other failures.
+        const kind = error.kind;
+        if (!active.cancelled && await this.store.failTaskRun(runId, `Runtime ${kind}; replay_safe=false`, endedAt, "task-runtime")) {
           ended = true;
-          const notice = runtimeFailureNotice("history_unreadable", this.runtime);
+          const notice = runtimeFailureNotice(kind, this.runtime);
           const sessionId = active.folder?.task.session_id;
           if (sessionId !== undefined) await this.store.createEvent({ session_id: sessionId, message_id: null, event_type: "turn_failed",
-            detail: "reason=history_unreadable" }, "task-runtime").catch(() => undefined);
+            detail: `reason=${kind}` }, "task-runtime").catch(() => undefined);
           if (active.folder) await writeTaskRunResult(this.home.directory, active.folder.task, { id: runId, startedAt: active.startedAt },
             { state: "failed", endedAt, failure: notice }).catch(() => undefined);
           if (conversationId) await this.transport.sendMessage(conversationId, notice).catch(() => undefined);

@@ -43,7 +43,7 @@ import type { TaskOperationsStore } from "./connectors/persistence/sqlite/operat
 import { manageMemoryWithStore } from "./memory/memory-operations.js";
 import { manageRoleWithStore, type RoleOperation, type RoleOperationOutput } from "./roles/role-operations.js";
 import { roleControlReply, roleStatusLine } from "./roles/role-controls.js";
-import { inspectConnections, loadResolvedConnections } from "./connections/connections-file.js";
+import { connectionsApply, inspectConnections, loadProviderConnections } from "./connections/connections-file.js";
 import { connectionsIgnoredWarning } from "./connections/turn-connections.js";
 import { connectionsStatusLine } from "./connections/connections-status.js";
 import { enabledSkillsSectionWarning, hasEnabledSkillsSection, loadAgentProfile } from "./agent-instance/profile.js";
@@ -98,10 +98,11 @@ export async function validateProfile(launchDirectory = process.cwd(), connectDi
 
 export async function start(launchDirectory = process.cwd(), connectDirectory?: string, storeFactory?: (runtimeHome: Awaited<ReturnType<typeof validate>>["runtimeHome"]) => OperationalStore & Partial<TaskOperationsStore>) {
   const { runtimeHome, configuration } = await validate(launchDirectory, connectDirectory);
-  if (configuration.agentProvider === "claude") {
-    // An unusable file refuses startup. InvalidConnectionsError names the file and the problem, never a value.
-    await loadResolvedConnections(runtimeHome);
-    await removeLeftoverMcpConfigDirs();
+  if (connectionsApply(configuration.agentProvider)) {
+    // An unusable file refuses startup, with the rules of the home's provider (ADR 0035 D4). InvalidConnectionsError
+    // names the file and the problem, never a value.
+    await loadProviderConnections(runtimeHome, configuration.agentProvider);
+    if (configuration.agentProvider === "claude") await removeLeftoverMcpConfigDirs();
   } else if (await lstat(runtimeHome.connectionsFile).then(() => true, () => false)) {
     // Other providers never refuse to start or fail Turns because of the file, even an invalid one.
     console.warn(`Warning: ${connectionsIgnoredWarning}`);
