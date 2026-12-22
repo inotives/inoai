@@ -15,7 +15,7 @@ const command = (program, args) => {
   if (result.error || result.status !== 0) throw result.error ?? new Error(`${program} failed (${result.status})`);
 };
 try {
-  const banner = 'import { createRequire as __createRequire } from "node:module"; import { pathToFileURL as __pathToFileURL } from "node:url"; const require = __createRequire(process.execPath); const __inoaiModuleUrl = __pathToFileURL(process.execPath).href;';
+  const banner = 'import { createRequire as __inoaiCreateRequire } from "node:module"; import { pathToFileURL as __pathToFileURL } from "node:url"; const require = __inoaiCreateRequire(process.execPath); const __inoaiModuleUrl = __pathToFileURL(process.execPath).href;';
   const packageDirectories = new Set();
   for (const [entry, outfile] of [["src/index.ts", "app.mjs"], ["node_modules/skills/dist/cli.mjs", "skills.mjs"]]) {
     const result = await build({ absWorkingDir: root, entryPoints: [join(root, entry)], outfile: join(temporary, outfile), bundle: true, platform: "node", format: "esm", target: "node22", banner: { js: banner }, metafile: true, ...(outfile === "skills.mjs" ? { define: { "import.meta.url": "__inoaiModuleUrl" } } : {}) });

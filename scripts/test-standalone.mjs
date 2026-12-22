@@ -17,7 +17,7 @@ try {
   const licenses = run(["--licenses"]);
   assert.equal(licenses.status, 0, licenses.stderr);
   assert.equal(licenses.stdout.trimEnd(), (await readFile(resolve("dist/standalone/THIRD_PARTY_NOTICES.txt"), "utf8")).trimEnd());
-  for (const text of ["Node.js", "@sapphire/async-queue", "@sapphire/snowflake", "skills 1.7.4", "ThirdPartyNoticeText.txt", "discord.js"]) assert.ok(licenses.stdout.includes(text), `Missing notice for ${text}`);
+  for (const text of ["Node.js", "@sapphire/async-queue", "@sapphire/snowflake", "skills 1.11.0", "ThirdPartyNoticeText.txt", "discord.js"]) assert.ok(licenses.stdout.includes(text), `Missing notice for ${text}`);
   const answers = ["demo", agent, root, "codex", "fake.token", "123", "456", "789"];
   await createAgent(async () => answers.shift(), async () => true);
   for (const args of [["validate", "--dir", agent], ["skills", "list", "--dir", agent], ["memory", "list", "--dir", agent]]) {
