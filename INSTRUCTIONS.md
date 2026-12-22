@@ -724,7 +724,7 @@ npm run typecheck
 npm run build
 ```
 
-For each phase, follow the workflow in [AGENTS.md](AGENTS.md): start a feature branch, approve the plan, split it into Trinary tasks, and use an independent worker and reviewer before integrated acceptance.
+For each phase, follow the workflow in [AGENTS.md](AGENTS.md): start a feature branch, approve the plan, split it into Trinary tasks, build and check them one at a time, run the approved verify commands, and get one independent review of the whole feature before human acceptance. Tasks that the plan marks as risky also get their own review.
 
 For the source layout and module boundaries, see
 [docs/repository-structure.md](docs/repository-structure.md).
