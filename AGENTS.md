@@ -4,19 +4,22 @@ Use this file as the first routing guide when working in this repository.
 
 inoai is a local TypeScript bridge between a chat transport and a locally authenticated coding-agent CLI. V1 uses Discord with Codex CLI (the owner's ChatGPT sign-in) or, from Phase 5a, Claude CLI (the owner's Claude subscription sign-in), or, from Phase 5b, OpenCode (its configured provider; free OpenCode Zen today). Codex and Claude never use the OpenAI or Anthropic API.
 
-## Trinary Agents workflow
+## Trinary workflow
 
-Use the installed `trinary-agents` skill for the active Agent Tasks phase. Its
-`trinary-workspace/` holds the approved feature plan, task briefs, statuses,
-dashboard, and append-only handoffs; these stay local and ignored. Only
-`trinary-workspace/backlog/` is committed so the team can share backlog items.
-The feature and task READMEs are the source of truth for this phase.
+Feature work uses the Trinary skills in `.agents/skills/`. Claude Code loads
+them through symlinks in `.claude/skills/`. Each `SKILL.md` defines its process:
 
-The project-manager selects one dependency-free task at a time, changes task
-status, and records handoffs. A worker implements only the assigned scope and
-returns evidence. An independent reviewer checks the diff and returns a
-verdict. The project-manager processes the verdict before selecting the next
-task. Follow the skill's task cycle and human acceptance gate.
+- `trinary-agents`: multi-task features.
+- `trinary-rapid`: small features and fixes of about five steps or fewer.
+- `trinary-tweak`: interactive polish with the human.
+
+These points are specific to this repository:
+
+- Use this repository's copies, not a plugin or personal install. The records must match the versions pinned in `skills-lock.json`.
+- `trinary-workspace/` is local and ignored. Only `trinary-workspace/backlog/` is committed, so the team can share backlog items. There is no plan commit: record the approved checks' SHA-256 as the skill describes.
+- A code feature's `## Verify` section includes `npm test` and `npm run architecture:check`, plus a command that proves the feature end to end. Add `npm run test:standalone` when the change affects dependencies or the standalone build.
+- Tell subagents not to commit, push, or edit workspace records.
+- Feature folders with `tasks/*/handoffs/` use the older 1.x format. Do not convert or edit them.
 
 ## Source of truth
 
@@ -25,18 +28,18 @@ task. Follow the skill's task cycle and human acceptance gate.
 - Read `docs/implementation-phases.md` before implementation work.
 - Read `docs/sqlite-schema.md` before changing persistence.
 - Read `CONTEXT.md` for domain terms and `docs/archived/plan-review.md` for accepted historical decisions; check the current ADRs for authoritative decisions.
-- For the Agent Tasks phase, read the approved feature and task READMEs in `trinary-workspace/` before changing code.
+- For the Agent Tasks phase, read the approved plan (`README.md`), `tasks.md`, and `progress.md` in the feature's `trinary-workspace/features/` folder before changing code.
 - For SPA UI decisions, also read `docs/archived/spa-agent-ui-phase-plan.md`, `docs/adr/0021-health-timeline-history.md`, and `docs/adr/0026-ui-writes-tasks-directly.md`.
 - For chat-proposed Tasks, read `docs/adr/0027-chat-proposed-tasks.md`.
 - Do not start live SPA data-bound tasks until the fixture-driven prototype has
-  explicit human approval in its task handoff.
+  explicit human approval in the feature's `progress.md`.
 
 ## Task workflow
 
-Before starting a Trinary task, read its README, check `depends_on` and
-`status`, and read the latest handoffs. The project-manager owns workflow
-records. Workers and reviewers return handoff content without changing task
-status, dependencies, or canonical handoff files.
+Before starting a Trinary task, read the feature plan, check the task's
+`depends_on` and status in `tasks.md`, and read the latest `progress.md`
+entries. The main agent builds the feature by default and owns the workflow
+records. Subagents and reviewers return their results to the main agent.
 
 ## Architecture
 
@@ -57,14 +60,14 @@ status, dependencies, or canonical handoff files.
 
 ## Technical English
 
-Use short, direct sentences in planning documents, tasks, handoffs, ADRs, and
+Use short, direct sentences in planning documents, tasks, progress entries, ADRs, and
 agent instructions. Use one term for one concept. Prefer active voice and
 common words. Keep paths, identifiers, and command names exact. State
 conditions, actions, and expected results clearly.
 
 ## Working rules
 
-- Follow the project-local Trinary skill for its workflow records and role boundaries.
+- Follow the project-local Trinary skill for its workflow records and hard limits.
 - Keep edits scoped to the assigned task. Do not overwrite another agent's work unless the task explicitly requires it.
 - Prefer project-local commands and documentation over global memory.
 - Treat SQLite as the durable source of truth. Preserve audit fields and use soft deletion; do not introduce physical deletes for persisted records.
@@ -75,19 +78,20 @@ conditions, actions, and expected results clearly.
 - Keep secrets out of SQLite, logs, Discord, UI data, and committed files.
 - Do not modify global Codex, Claude, or OpenCode configuration as part of this project.
 
-## Handoff
+## Progress log and blockers
 
-The project-manager records timestamped handoffs in the assigned Trinary task's
-`handoffs/` folder. Keep them append-only. If blocked, record the reason and
-the needed human action in a project-manager handoff.
+Record completed tasks, reviews, blockers, and acceptance in the feature's
+`progress.md`. Keep it append-only. If blocked, set the task to `blocked` and
+record the reason, the options, and the needed human action.
 
 ## Project phase workflow
 
-1. Start a phase on a feature branch. Use the Trinary skill to clarify material decisions and record the approved plan.
-2. Split the plan into dependency-tracked tasks. Set only tasks with completed dependencies to `ready`.
-3. Dispatch one worker and one independent reviewer per task. The project-manager records their handoffs and status changes.
-4. Run the integrated acceptance checks after all tasks are done. Record the human's final acceptance separately.
-5. Do not push, merge, or publish without the user's explicit request.
+1. Start a phase on a feature branch. Use the Trinary skill to clarify material decisions, then get one human approval for the plan and tasks together.
+2. Split the plan into dependency-tracked tasks. Start a task only when every task in its `depends_on` is `done`.
+3. Build, check, and commit one task at a time. Give a task its own independent review only when the plan marks it as risky.
+4. After all tasks are done, run the approved verify commands. Then get one independent review of the whole feature.
+5. Record the human's final acceptance separately. Only the human can accept.
+6. Do not push, merge, or publish without the user's explicit request.
 
 ## Coding guidelines
 
